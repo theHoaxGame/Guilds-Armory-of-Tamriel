@@ -1,0 +1,100 @@
+'use strict';
+const { test } = require('node:test');
+const assert = require('node:assert/strict');
+const http = require('node:http');
+const fs = require('node:fs');
+const os = require('node:os');
+const path = require('node:path');
+const { openDatabase, createApp, setCounts, hashPassword, verifyPassword } = require('./server');
+
+test('password hashes are salted and verified', () => {
+  const hash = hashPassword('a long password');
+  assert.notEqual(hash, hashPassword('a long password'));
+  assert.equal(verifyPassword('a long password', hash), true);
+  assert.equal(verifyPassword('wrong', hash), false);
+});
+
+test('set counts use shared slots and only the active bar', () => {
+  const items = [
+    { slot: 'Head', set_name: 'Alpha', two_handed: 0 },
+    { slot: 'Front main hand', set_name: 'Alpha', two_handed: 1 },
+    { slot: 'Back main hand', set_name: 'Beta', two_handed: 0 },
+    { slot: 'Back off hand', set_name: 'Beta', two_handed: 0 }
+  ];
+  assert.deepEqual(setCounts(items, 'Front'), [['Alpha', 3]]);
+  assert.deepEqual(setCounts(items, 'Back'), [['Alpha', 1], ['Beta', 2]]);
+});
+
+test('database records persist after reopening', t => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'tamriel-armory-test-'));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const file = path.join(dir, 'armory.sqlite');
+  let db = openDatabase(file);
+  db.prepare('INSERT INTO users (id, username, password_hash) VALUES (?, ?, ?)').run('id', 'persisted', 'hash');
+  db.close();
+  db = openDatabase(file);
+  assert.equal(db.prepare('SELECT username FROM users WHERE id = ?').get('id').username, 'persisted');
+  db.close();
+});
+
+test('accounts, privacy, search, equipment and builds work across requests', async t => {
+  const db = openDatabase(':memory:');
+  const server = http.createServer(createApp(db));
+  await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
+  t.after(() => { server.close(); db.close(); });
+  const origin = `http://127.0.0.1:${server.address().port}`;
+  async function get(url, cookie = '') {
+    const r = await fetch(origin + url, { headers: { cookie }, redirect: 'manual' });
+    return { status: r.status, body: await r.text(), location: r.headers.get('location') };
+  }
+  async function post(url, data, cookie = '', customOrigin = origin) {
+    const r = await fetch(origin + url, { method: 'POST', headers: { cookie, origin: customOrigin, 'content-type': 'application/x-www-form-urlencoded' }, body: new URLSearchParams(data), redirect: 'manual' });
+    return { status: r.status, body: await r.text(), location: r.headers.get('location'), cookie: r.headers.get('set-cookie')?.split(';')[0] };
+  }
+  const csrf = body => body.match(/name="csrf" value="([^"]+)"/)[1];
+  assert.equal((await post('/register', { username: 'owner', password: 'a secure password' }, '', 'https://evil.example')).status, 403);
+  const account = await post('/register', { username: 'owner', password: 'a secure password' });
+  assert.equal(account.status, 303);
+  const ownerCookie = account.cookie;
+  const token = csrf((await get('/dashboard', ownerCookie)).body);
+  const characterData = { csrf: token, name: '<Test Hero>', account_name: '@owner', platform: 'PC/Mac', region: 'NA', alliance: 'Aldmeri Dominion', class: 'Arcanist', race: 'Khajiit' };
+  assert.equal((await post('/characters/new', { ...characterData, csrf: 'wrong' }, ownerCookie)).status, 403);
+  const created = await post('/characters/new', characterData, ownerCookie);
+  assert.equal(created.status, 303);
+  const profile = created.location;
+  assert.equal((await get(profile)).status, 404);
+  assert.equal((await get('/characters?q=Test')).body.includes('Test Hero'), false);
+  const ownProfile = await get(profile, ownerCookie);
+  assert.match(ownProfile.body, /&lt;Test Hero&gt;/);
+  assert.doesNotMatch(ownProfile.body, /<Test Hero>/);
+  const other = await post('/register', { username: 'other', password: 'another safe password' });
+  assert.equal((await get(profile, other.cookie)).status, 404);
+  const otherToken = csrf((await get('/dashboard', other.cookie)).body);
+  assert.equal((await post(profile + '/edit', { ...characterData, csrf: otherToken, is_public: '1' }, other.cookie)).status, 404);
+  const build = await post(profile + '/builds/new', { csrf: token, name: 'My build', skills: 'Front: skill', notes: '<script>bad</script>' }, ownerCookie);
+  assert.equal(build.status, 303);
+  assert.equal((await get(build.location)).status, 404);
+  const item = { csrf: token, slot: 'Front main hand', name: 'A staff', set_name: 'Set A', two_handed: '1' };
+  assert.equal((await post(profile + '/equipment', item, ownerCookie)).status, 303);
+  assert.equal((await post(profile + '/equipment', { csrf: token, slot: 'Front off hand', name: 'Shield' }, ownerCookie)).status, 400);
+  assert.equal((await post(build.location + '/equipment', { ...item, name: 'Build staff' }, ownerCookie)).status, 303);
+  assert.match((await get(build.location, ownerCookie)).body, /Build staff/);
+  assert.doesNotMatch((await get(profile, ownerCookie)).body, /Build staff/);
+  assert.equal((await post(profile + '/edit', { ...characterData, is_public: '1' }, ownerCookie)).status, 303);
+  const publicProfile = await get(profile);
+  assert.equal(publicProfile.status, 200);
+  assert.match(publicProfile.body, /Set A/);
+  assert.match((await get('/characters?q=owner&platform=PC%2FMac&region=NA')).body, /Test Hero/);
+  assert.doesNotMatch((await get('/characters?q=owner&region=EU')).body, /Test Hero/);
+  const publicBuild = await get(build.location);
+  assert.equal(publicBuild.status, 200);
+  assert.match(publicBuild.body, /&lt;script&gt;bad&lt;\/script&gt;/);
+  assert.equal((await post(profile + '/edit', characterData, ownerCookie)).status, 303);
+  assert.equal((await get(build.location)).status, 404);
+  assert.equal((await post(build.location + '/delete', { csrf: token }, ownerCookie)).status, 303);
+  assert.equal((await get(build.location, ownerCookie)).status, 404);
+  assert.equal((await post(profile + '/delete', { csrf: token }, ownerCookie)).status, 303);
+  assert.equal((await get(profile, ownerCookie)).status, 404);
+  assert.equal((await post('/logout', { csrf: token }, ownerCookie)).status, 303);
+  assert.equal((await get('/dashboard', ownerCookie)).status, 404);
+});
