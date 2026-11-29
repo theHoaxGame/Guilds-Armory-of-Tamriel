@@ -1,2 +1,59 @@
-# Guilds-Armory-of-Tamriel
-An independent ESO community armory and guild directory
+# Tamriel Armory
+
+An independent, self-reported character armory for The Elder Scrolls Online.
+Not affiliated with or endorsed by ZeniMax Online Studios or Bethesda.
+
+## Run locally
+
+Requires Node.js 24. Run `node server.js` and open http://127.0.0.1:3000.
+Data is stored in `data\armory.sqlite`. Set `ARMORY_DB` to choose another
+database, `PORT` to change the port, and `HOST` to change the bind address.
+Run `node --test` for the automated tests.
+
+Accounts are local to this application, not ESO accounts. There is no password
+recovery or email verification. For a public deployment, use HTTPS, set
+`SECURE_COOKIES=1`, configure `PUBLIC_ORIGIN` to the exact HTTPS origin,
+back up the database, and provide appropriate operational security, abuse
+prevention, privacy and account-recovery procedures. The built-in in-memory
+login rate limiter is not a distributed production abuse control.
+
+## Data and scope
+
+Characters, equipment and builds are entered manually by their owners. They
+are not verified against the game. Search indexes public profiles only; private
+characters and their builds are visible only to their owner. Published dates
+are application update times, not proof of an in-game snapshot. Item and set
+names are user-entered; the site does not include a game-data catalog.
+
+ESO's in-game add-on API is not an official public character lookup API.
+[ESO-Database's export add-on](https://www.esoui.com/downloads/info916-34405.html)
+describes exporting to SavedVariables on logout or UI reload and uploading
+separately. Community [API examples](https://github.com/solaegis/CharacterMarkdown/blob/main/docs/API_REFERENCE.md)
+show calls for worn item links, slotted abilities and Champion Points; availability
+and completeness depend on the running client and still need validation. ESO's
+[add-on terms](https://account.elderscrollsonline.com/en-us/add-on-terms)
+restrict add-on use to personal, non-commercial use; a future add-on requires
+terms review and in-game validation. No add-on, automatic sync or importer is
+included. Manual entry remains available for all platforms.
+[ESO Logs](https://www.esologs.com/api/docs) is a separate third-party
+combat-log service; no integration is included. Most achievements are
+[account-wide](https://help.elderscrollsonline.com/app/answers/detail/a_id/55358/~/how-do-account-wide-achievements-work),
+with character-specific exceptions, and user submissions are not proof.
+No reference-site content or game art is included.
+
+Guild advertisements, a Discord directory, guild house instructions,
+messaging, achievements, crafting, collections, comparison and leaderboards
+are future scope and are not implemented. A proposed PC/Mac add-on would
+export on demand (potentially by QR code or copy/paste) and require user review
+before publication; feasibility and rights have not been established.
+
+The equipment model stores ten shared armor/jewelry slots and two weapon slots
+per bar. It counts only the active bar and treats a user-marked two-handed
+main-hand weapon as two set pieces, consistent with the community
+[bar and set explanation](https://esodecoded.com/guides/front-bar-back-bar-explained).
+No game data is loaded automatically. References offered for future research
+include [UESP's guild overview](https://en.uesp.net/wiki/Online:Guilds),
+[ESO Hub builds](https://eso-hub.com/en/builds/) and
+[sets](https://eso-hub.com/en/sets/), [Pithka's Achievement Tracker](https://www.esoui.com/downloads/info2892-PithkasAchievementTracker.html),
+and [another ESOUI add-on](https://www.esoui.com/downloads/fileinfo.php?id=3648).
+Links are research references, not permission to reuse their content or data.
