@@ -16,8 +16,11 @@ Data is stored in `data\armory.sqlite`. Set `ARMORY_DB` to choose another
 database, `PORT` to change the port, and `HOST` to change the bind address.
 Run `node --test` for the automated tests.
 
-Accounts are local to this application, not ESO accounts. There is no password
-recovery or email verification. Signed-in users can permanently delete their
+Accounts are local to this application, not ESO accounts. Signed-in users can
+create a single-use recovery code in account settings and store it safely
+before they lose access. A reset consumes the code and signs out all sessions.
+There is no email recovery or email verification; an account without a saved
+code cannot be recovered through the site. Signed-in users can permanently delete their
 account and associated application data from the footer. For a public deployment, use HTTPS, set
 `SECURE_COOKIES=1`, configure `PUBLIC_ORIGIN` to the exact HTTPS origin,
 back up the database, and provide appropriate operational security, abuse
@@ -25,7 +28,7 @@ prevention, privacy and account-recovery procedures. The built-in in-memory
 login rate limiter in the local server is not a distributed production abuse
 control. The Pages Worker uses a D1-backed per-IP fixed-window limit on login
 and registration; it does not prevent distributed attacks, and accounts do not
-yet have recovery, verification, or multifactor authentication. Hashed
+yet have email verification or multifactor authentication. Hashed
 time-window/IP buckets are stored temporarily for throttling.
 
 ## Data and scope
@@ -72,7 +75,8 @@ officer management and role-specific capacity limits are not included.
 The group finder supports player-created public listings, platform and region
 filters, role selection and capacity waitlists. Group owners can close or
 delete listings; notifications and role-specific limits are not included.
-Signed-in users can send private website messages by website username, reply,
+Signed-in users can message the owner of another public character from its
+profile, or send private website messages by website username, reply,
 mark messages read, delete received messages and block senders. The navigation
 count is unread messages and updates on page loads. Messages are stored on the
 server, not end-to-end encrypted; there is no sent-message view. Recipients can
@@ -88,25 +92,34 @@ before publication; feasibility and rights have not been established.
 
 ### Message-report operations
 
-The private `/moderation` queue is available only to explicitly designated
-moderators. No moderator is granted automatically; until one is appointed,
-report forms warn that reports cannot be reviewed. Moderators can mark reports
+The private `/moderation` queue is available only to staff with report-review
+permission. If no reviewer is assigned, report forms warn that reports cannot
+be reviewed. Reviewers can mark reports
 reviewed or dismissed, but these actions do not enforce restrictions, and
 moderators cannot review reports involving themselves. Reports of public
 content, enforcement tools, and a staffed review process remain incomplete.
 Reports can contain private text: restrict database access and moderator roles
 to trusted operators, and establish retention and incident procedures.
 
+Site owners can assign administrator and moderator ranks at `/admin`, with
+separate user-management and report-review permissions. Only owners can manage
+administrators; administrators with user-management permission can manage
+lower ranks, cannot grant permissions they lack, and cannot edit themselves or
+peers. Changes require the actor's current password and are recorded in
+`staff_audit`. These are website permissions, not ESO guild ranks. The panel
+does not yet suspend users or moderate public content. Owners must be appointed
+out of band; there is no self-service owner promotion.
+
 After independently verifying an account's identity, a database operator can
-grant the role using D1 (replace the example with the verified website username):
+appoint an owner using D1 (replace the example with the verified website username):
 
 ```powershell
-wrangler.cmd d1 execute tamriel-community-beta --remote --command "INSERT OR IGNORE INTO moderators (user_id) SELECT id FROM users WHERE username = 'VERIFIED_USERNAME'"
+wrangler.cmd d1 execute tamriel-community-beta --remote --command "INSERT INTO staff_access (user_id, rank, manage_users, review_reports, updated_at) SELECT id, 'owner', 1, 1, strftime('%Y-%m-%dT%H:%M:%fZ','now') FROM users WHERE username = 'VERIFIED_USERNAME' ON CONFLICT(user_id) DO UPDATE SET rank='owner', manage_users=1, review_reports=1, updated_at=excluded.updated_at"
 ```
 
-Revoke access using `DELETE FROM moderators WHERE user_id = (SELECT id FROM users WHERE username = 'VERIFIED_USERNAME')`.
-Role changes take effect on the next request. Never select a moderator merely
-because a user claims an identity.
+Revoke access using `DELETE FROM staff_access WHERE user_id = (SELECT id FROM users WHERE username = 'VERIFIED_USERNAME')`.
+Role changes take effect on the next request. Never appoint staff without
+independently verifying the account.
 
 The equipment model stores ten shared armor/jewelry slots and two weapon slots
 per bar. It counts only the active bar and treats a user-marked two-handed

@@ -40,11 +40,31 @@ function moderationView(reports, session) {
   const cards = reports.map(r => `<article class="panel"><h2>Message from ${esc(r.sender)} to ${esc(r.reporter)}</h2><p class="muted">Reported ${esc(r.created)}</p><h3>Reported message</h3><p class="preserve">${esc(r.message_body)}</p><h3>Reason</h3><p class="preserve">${esc(r.reason)}</p><form method="post" action="/moderation/${r.id}" class="actions">${csrf(session)}<button class="button" name="status" value="Reviewed">Mark reviewed</button><button class="button secondary" name="status" value="Dismissed">Dismiss</button></form></article>`).join('');
   return `${pageTitle('MODERATION', 'Message reports.', 'Only reported message snapshots appear here. Reviewing a report does not automatically remove content or restrict accounts.')}<div class="profile-list">${cards || notice('No pending reports.')}</div>`;
 }
+function adminView(users, session, query) {
+  const levels = { member: 0, moderator: 1, administrator: 2, owner: 3 };
+  const cards = users.map(u => {
+    const editable = u.id !== session.id && levels[u.rank] < levels[session.staff_rank];
+    const options = ['member', 'moderator', ...(session.staff_rank === 'owner' ? ['administrator'] : [])];
+    const form = editable ? `<form method="post" action="/admin/access" class="form-grid">${csrf(session)}<input type="hidden" name="user_id" value="${esc(u.id)}"><label>Rank<select name="rank">${options.map(rank => `<option value="${rank}" ${rank === u.rank ? 'selected' : ''}>${esc(rank)}</option>`).join('')}</select></label><label class="check"><input type="checkbox" name="manage_users" value="1" ${u.manage_users ? 'checked' : ''}> Manage users and staff access (administrators only)</label><label class="check"><input type="checkbox" name="review_reports" value="1" ${u.review_reports ? 'checked' : ''}> Review message reports</label>${field('password', 'Your current password', '', { type: 'password', required: true, max: 128 })}<button class="button">Save permissions</button></form>` : '<p class="muted">Your own account and accounts of equal or higher rank cannot be edited here.</p>';
+    return `<article class="panel"><h2>${esc(u.username)}</h2><p>Rank: ${esc(u.rank)}</p>${form}</article>`;
+  }).join('');
+  return `${pageTitle('ADMINISTRATION', 'Manage users.', 'Ranks limit whom staff can manage. Only explicitly granted permissions are available.')}<form method="get" action="/admin" class="panel filters">${field('q', 'Search website username', query, { max: 40 })}<button class="button">Search</button></form><p class="muted">Members have no staff permissions. Administrators may manage only lower ranks and cannot grant permissions they do not have. Owners are appointed outside the site.</p><div class="profile-list">${cards || notice('No users found.')}</div>`;
+}
+const staffUpdateSql = `INSERT INTO staff_access (user_id, rank, manage_users, review_reports, updated_by, updated_at)
+  SELECT target.id, ?, ?, ?, actor.user_id, ? FROM users target JOIN staff_access actor ON actor.user_id=?
+  JOIN users acting ON acting.id=actor.user_id
+  WHERE target.id=? AND target.id!=actor.user_id
+    AND acting.password_hash=? AND EXISTS (SELECT 1 FROM sessions WHERE user_id=actor.user_id AND csrf=? AND expires>?)
+    AND (actor.rank='owner' OR (actor.rank='administrator' AND actor.manage_users=1))
+    AND (CASE ? WHEN 'administrator' THEN 2 WHEN 'moderator' THEN 1 ELSE 0 END) < (CASE actor.rank WHEN 'owner' THEN 3 WHEN 'administrator' THEN 2 ELSE 0 END)
+    AND COALESCE((SELECT CASE rank WHEN 'owner' THEN 3 WHEN 'administrator' THEN 2 WHEN 'moderator' THEN 1 ELSE 0 END FROM staff_access WHERE user_id=target.id), 0) < (CASE actor.rank WHEN 'owner' THEN 3 WHEN 'administrator' THEN 2 ELSE 0 END)
+    AND (?=0 OR actor.rank='owner' OR actor.review_reports=1)
+  ON CONFLICT(user_id) DO UPDATE SET rank=excluded.rank, manage_users=excluded.manage_users, review_reports=excluded.review_reports, updated_by=excluded.updated_by, updated_at=excluded.updated_at`;
 
 function layout(title, body, session) {
   return `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><meta name="theme-color" content="#101413"><title>${esc(title)} · Tamriel Community</title><link rel="stylesheet" href="/style.css"></head><body>
-  <header class="topbar"><a class="brand" href="/">✦ <span>TAMRIEL <b>COMMUNITY</b></span></a><nav aria-label="Main navigation"><a href="/characters">Armory</a><a href="/guilds">Guilds</a><a href="/events">Events</a><a href="/groups">Groups</a>${session ? `<a href="/messages">Messages <span aria-label="${session.unread} unread messages">(${session.unread})</span></a><a href="/applications">Applications</a><a href="/recruitment">Recruitment</a><a href="/dashboard">My account</a>` : '<a href="/login">Sign in</a><a class="nav-button" href="/register">Join</a>'}</nav></header>
-  <main>${body}</main><footer><span>✦ TAMRIEL COMMUNITY</span><p>An independent community project. Not affiliated with or endorsed by ZeniMax Online Studios or Bethesda. Profiles and guild listings are user-submitted.</p><p><a href="/guidelines">Community guidelines</a> · <a href="/art-credits">Art credits</a>${session ? ' · <a href="/account">Account settings</a> · <a href="/account/delete">Delete account</a>' : ''}${session?.is_moderator ? ' · <a href="/moderation">Moderation</a>' : ''}</p></footer></body></html>`;
+  <header class="topbar"><a class="brand" href="/">✦ <span>TAMRIEL <b>COMMUNITY</b></span></a><nav aria-label="Main navigation"><a href="/characters">Armory</a><a href="/guilds">Guilds</a><a href="/events">Events</a><a href="/groups">Groups</a>${session ? `<a href="/messages">Messages <span aria-label="${session.unread} unread messages">(${session.unread})</span></a><a href="/applications">Applications</a><a href="/recruitment">Recruitment</a>${session.can_manage_users ? '<a href="/admin">Admin</a>' : ''}<a href="/dashboard">My account</a>` : '<a href="/login">Sign in</a><a class="nav-button" href="/register">Join</a>'}</nav></header>
+  <main>${body}</main><footer><span>✦ TAMRIEL COMMUNITY</span><p>An independent community project. Not affiliated with or endorsed by ZeniMax Online Studios or Bethesda. Profiles and guild listings are user-submitted.</p><p><a href="/guidelines">Community guidelines</a> · <a href="/art-credits">Art credits</a>${session ? ' · <a href="/account">Account settings</a> · <a href="/account/delete">Delete account</a>' : ''}${session?.is_moderator ? ' · <a href="/moderation">Moderation</a>' : ''}${session?.can_manage_users ? ' · <a href="/admin">Administration</a>' : ''}</p></footer></body></html>`;
 }
 
 async function sha256(value) {
@@ -133,8 +153,10 @@ async function sessionFor(request, env) {
   const tokenHash = await sha256(token);
   return env.DB.prepare(`SELECT users.id, users.username, users.discord, sessions.csrf,
     (SELECT COUNT(*) FROM private_messages WHERE recipient_id = users.id AND read_at IS NULL) AS unread,
-    EXISTS(SELECT 1 FROM moderators WHERE user_id = users.id) AS is_moderator
-    FROM sessions JOIN users ON users.id = sessions.user_id
+    COALESCE(staff.rank, 'member') AS staff_rank,
+    COALESCE(staff.rank='owner' OR staff.review_reports=1, 0) AS is_moderator,
+    COALESCE(staff.rank='owner' OR (staff.rank='administrator' AND staff.manage_users=1), 0) AS can_manage_users
+    FROM sessions JOIN users ON users.id = sessions.user_id LEFT JOIN staff_access staff ON staff.user_id=users.id
     WHERE sessions.token_hash = ? AND sessions.expires > ?`).bind(tokenHash, Date.now()).first();
 }
 function redirect(target, cookie) {
@@ -252,14 +274,38 @@ export default {
       }
       if (method === 'GET' && (path === '/login' || path === '/register')) {
         const register = path === '/register';
-        return response(register ? 'Join Tamriel Community' : 'Sign in', `${pageTitle(register ? 'YOUR ACCOUNT' : 'WELCOME BACK', register ? 'Begin your story.' : 'Sign in.', register ? 'Create a community account.' : 'Manage your characters and guild listings.')}<form method="post" class="panel auth-form" action="${path}">${field('username', 'Username', '', { required: true, max: 40 })}${field('password', 'Password', '', { type: 'password', required: true, max: 128 })}${register ? '<p class="muted">Use at least 12 characters. Do not reuse an ESO password.</p>' : ''}<button class="button">${register ? 'Create account' : 'Sign in'}</button></form>`, session);
+        return response(register ? 'Join Tamriel Community' : 'Sign in', `${pageTitle(register ? 'YOUR ACCOUNT' : 'WELCOME BACK', register ? 'Begin your story.' : 'Sign in.', register ? 'Create a community account.' : 'Manage your characters and guild listings.')}<form method="post" class="panel auth-form" action="${path}">${field('username', 'Username', '', { required: true, max: 40 })}${field('password', 'Password', '', { type: 'password', required: true, max: 128 })}${register ? '<p class="muted">Use at least 12 characters. Do not reuse an ESO password. Set up a recovery code after registering.</p>' : ''}<button class="button">${register ? 'Create account' : 'Sign in'}</button>${register ? '' : '<p><a href="/recover">Recover account</a></p>'}</form>`, session);
+      }
+      if (method === 'GET' && path === '/recover') return response('Recover account', `${pageTitle('ACCOUNT RECOVERY', 'Recover your account.', 'Use a recovery code you saved earlier. There is no email recovery.')}<form method="post" action="/recover" class="panel auth-form">${field('username', 'Website username', '', { required: true, max: 40 })}${field('code', 'Recovery code', '', { type: 'password', required: true, max: 64 })}${field('password', 'New password', '', { type: 'password', required: true, max: 128 })}<p>Use at least 12 characters. A successful reset signs out all sessions and consumes the code.</p><button class="button">Reset password</button></form>`, session);
+      if (method === 'GET' && path === '/account/recovery') {
+        if (!session) return errorResponse(401, 'Please sign in first.', session);
+        return response('Recovery code', `${pageTitle('ACCOUNT RECOVERY', 'Create a recovery code.', 'Keep the code in a password manager or another safe place.')}<form method="post" action="/account/recovery" class="panel auth-form">${csrf(session)}${field('password', 'Current password', '', { type: 'password', required: true, max: 128 })}<p>Creating a new code replaces any previous code. It is shown only once; anyone holding it can reset your password. Without a saved code, account recovery is unavailable.</p><button class="button">Create recovery code</button></form>`, session);
+      }
+      if (method === 'GET' && path === '/admin') {
+        if (!session?.can_manage_users) return errorResponse(404, 'Page not found.', session);
+        const q = (url.searchParams.get('q') || '').trim().slice(0, 40);
+        const users = (await env.DB.prepare(`SELECT u.id, u.username, COALESCE(s.rank,'member') AS rank, COALESCE(s.manage_users,0) AS manage_users,
+          COALESCE(s.review_reports,0) AS review_reports FROM users u LEFT JOIN staff_access s ON s.user_id=u.id
+          WHERE u.username LIKE ? AND EXISTS (SELECT 1 FROM staff_access a JOIN sessions x ON x.user_id=a.user_id
+            WHERE a.user_id=? AND x.csrf=? AND x.expires>? AND (a.rank='owner' OR (a.rank='administrator' AND a.manage_users=1)))
+          ORDER BY u.username LIMIT 100`).bind(`%${q}%`, session.id, session.csrf, Date.now()).all()).results;
+        return response('Administration', adminView(users, session, q), session);
       }
       if (method === 'GET' && path === '/moderation') {
         if (!session?.is_moderator) return errorResponse(404, 'Page not found.', session);
         const reports = (await env.DB.prepare(`SELECT r.*, sender.username AS sender, reporter.username AS reporter FROM message_reports r
           JOIN users sender ON sender.id=r.sender_id JOIN users reporter ON reporter.id=r.reporter_id
-          WHERE r.status='Pending' AND r.sender_id!=? AND r.reporter_id!=? ORDER BY r.created, r.id LIMIT 100`).bind(session.id, session.id).all()).results;
+          WHERE r.status='Pending' AND r.sender_id!=? AND r.reporter_id!=?
+          AND EXISTS (SELECT 1 FROM staff_access a JOIN sessions x ON x.user_id=a.user_id WHERE a.user_id=? AND x.csrf=? AND x.expires>? AND (a.rank='owner' OR a.review_reports=1))
+          ORDER BY r.created, r.id LIMIT 100`).bind(session.id, session.id, session.id, session.csrf, Date.now()).all()).results;
         return response('Moderation', moderationView(reports, session), session);
+      }
+      if (method === 'GET' && path === '/messages/compose') {
+        if (!session) return errorResponse(401, 'Please sign in to send a message.', session);
+        const characterId = url.searchParams.get('character') || '';
+        const target = await env.DB.prepare('SELECT id, name FROM characters WHERE id=? AND is_public=1 AND owner_id!=?').bind(characterId, session.id).first();
+        if (!target) return errorResponse(404, 'Public character not found.', session);
+        return response('Send message', `${pageTitle('PRIVATE MESSAGES', 'Send player a message.', `Message the owner of ${target.name}.`)}<form method="post" action="/messages/send" class="panel form-grid">${csrf(session)}<input type="hidden" name="character_id" value="${esc(target.id)}">${field('body', 'Message', '', { textarea: true, required: true, max: 2000 })}<p>Messages are not end-to-end encrypted. The recipient can report this message to moderators.</p><button class="button">Send message</button></form>`, session);
       }
       if (method === 'GET' && path === '/messages') {
         if (!session) return errorResponse(401, 'Please sign in first.', session);
@@ -268,7 +314,7 @@ export default {
         const page = Number(pageValue);
         const messages = (await env.DB.prepare('SELECT m.*, u.username FROM private_messages m JOIN users u ON u.id=m.sender_id WHERE m.recipient_id=? ORDER BY m.sent_at DESC, m.id DESC LIMIT 101 OFFSET ?').bind(session.id, page * 100).all()).results;
         const blocks = (await env.DB.prepare('SELECT u.id, u.username FROM message_blocks b JOIN users u ON u.id=b.blocked_id WHERE b.blocker_id=? ORDER BY u.username').bind(session.id).all()).results;
-        const moderatorsAvailable = (await env.DB.prepare('SELECT EXISTS(SELECT 1 FROM moderators) AS available').first()).available;
+        const moderatorsAvailable = (await env.DB.prepare("SELECT EXISTS(SELECT 1 FROM staff_access WHERE rank='owner' OR review_reports=1) AS available").first()).available;
         return response('Messages', inboxView(messages.slice(0, 100), blocks, session, page, messages.length > 100, moderatorsAvailable), session);
       }
       if (method === 'GET' && path === '/dashboard' && session) {
@@ -290,7 +336,7 @@ export default {
       if (method === 'GET' && path === '/account/delete' && session) {
         return response('Delete account', `${pageTitle('ACCOUNT', 'Delete your account?', 'This cannot be undone.')}<div class="panel"><p>This permanently deletes your account, sessions, characters, builds, equipment, achievements, guild listings, groups, events, registrations and applications. Applications and registrations submitted to your guilds, groups and events will also be deleted. Messages you sent or received will be deleted, including from other users' inboxes; message reports involving your account will also be deleted.</p><form method="post" action="/account/delete" class="form-grid">${csrf(session)}${field('confirmation', 'Type DELETE to confirm', '', { required: true })}<div class="actions"><button class="button">Permanently delete account</button><a class="button secondary" href="/dashboard">Cancel</a></div></form></div>`, session);
       }
-      if (method === 'GET' && path === '/account' && session) return response('Account settings', `${pageTitle('ACCOUNT', 'Account settings.', 'Choose what you share on your character profiles.')}<form class="panel form-grid" method="post" action="/account">${csrf(session)}${field('discord', 'Public Discord name (optional)', session.discord)}<p class="muted full">Displayed on all your public character profiles. Leave blank to hide it. Private profiles remain private.</p><button class="button">Save settings</button></form>`, session);
+      if (method === 'GET' && path === '/account' && session) return response('Account settings', `${pageTitle('ACCOUNT', 'Account settings.', 'Choose what you share on your character profiles.')}<form class="panel form-grid" method="post" action="/account">${csrf(session)}${field('discord', 'Public Discord name (optional)', session.discord)}<p class="muted full">Displayed on all your public character profiles. Leave blank to hide it. Private profiles remain private.</p><button class="button">Save settings</button></form><p><a href="/account/recovery">Manage recovery code</a></p>`, session);
       if (method === 'GET' && path === '/recruitment' && session) {
         const applications = await env.DB.prepare(`SELECT a.*, g.name AS guild_name, u.username FROM guild_applications a
           JOIN guilds g ON g.id = a.guild_id JOIN users u ON u.id = a.applicant_id
@@ -412,7 +458,7 @@ export default {
           const owner = session && c.owner_id === session.id;
           const equipment = await env.DB.prepare('SELECT * FROM equipment WHERE character_id = ? AND build_id IS NULL').bind(c.id).all();
           const achievements = await env.DB.prepare('SELECT * FROM achievements WHERE character_id = ? ORDER BY updated DESC, id').bind(c.id).all();
-          return response(c.name, `<a class="back" href="/characters">← All characters</a>${pageTitle(`${c.platform} / ${c.region} · ${c.is_public ? 'PUBLIC' : 'PRIVATE'}`, c.name, `${c.account_name} · ${c.race} · ${c.class} · ${c.alliance}`)}<div class="meta">${esc(c.title)} · Level ${c.level} · ${c.champion_points} CP · Mundus: ${esc(c.mundus)} · Self-reported${c.discord ? ` · Discord: ${esc(c.discord)}` : ''}</div>${owner ? `<div class="actions"><a class="button secondary" href="/characters/${c.id}/edit">Edit profile</a><a class="button" href="/characters/${c.id}/builds/new">Create build</a></div>` : session ? `<div class="actions"><a class="button secondary" href="/compare?character=${c.id}">Compare with my character</a></div>` : '<div class="actions"><a class="button secondary" href="/login">Sign in to compare</a></div>'}${equipmentHtml(c, null, equipment.results, owner, session)}${achievementsHtml(c.id, achievements.results, owner, session)}<section><div class="section-title"><div><span class="eyebrow">WAYS TO PLAY</span><h2>Builds</h2></div></div><div class="profile-list">${buildCards || notice('No builds added yet.')}</div></section>`, session);
+          return response(c.name, `<a class="back" href="/characters">← All characters</a>${pageTitle(`${c.platform} / ${c.region} · ${c.is_public ? 'PUBLIC' : 'PRIVATE'}`, c.name, `${c.account_name} · ${c.race} · ${c.class} · ${c.alliance}`)}<div class="meta">${esc(c.title)} · Level ${c.level} · ${c.champion_points} CP · Mundus: ${esc(c.mundus)} · Self-reported${c.discord ? ` · Discord: ${esc(c.discord)}` : ''}</div>${owner ? `<div class="actions"><a class="button secondary" href="/characters/${c.id}/edit">Edit profile</a><a class="button" href="/characters/${c.id}/builds/new">Create build</a></div>` : `<div class="actions">${session ? `<a class="button secondary" href="/compare?character=${c.id}">Compare with my character</a>` : '<a class="button secondary" href="/login">Sign in to compare</a>'}<a class="button secondary" href="/messages/compose?character=${c.id}">Send player a message</a></div>`}${equipmentHtml(c, null, equipment.results, owner, session)}${achievementsHtml(c.id, achievements.results, owner, session)}<section><div class="section-title"><div><span class="eyebrow">WAYS TO PLAY</span><h2>Builds</h2></div></div><div class="profile-list">${buildCards || notice('No builds added yet.')}</div></section>`, session);
         }
         if (method === 'GET' && tail === 'edit' && session && c.owner_id === session.id) return response('Edit character', `${pageTitle('TAMRIEL ARMORY', 'Edit character.', c.name)}${await characterForm(env, c, session, `/characters/${c.id}/edit`)}`, session);
         if (method === 'GET' && tail === 'builds/new' && session && c.owner_id === session.id) return response('Create build', `${pageTitle('TAMRIEL ARMORY', 'Create build.', c.name)}${buildForm({}, session, `/characters/${c.id}/builds/new`)}`, session);
@@ -477,14 +523,14 @@ export default {
         if (!request.headers.get('Content-Type')?.startsWith('application/x-www-form-urlencoded')) return errorResponse(415, 'Unsupported request.', session);
         const params = await bodyParams(request);
 
-        if (path === '/register' || path === '/login') {
+        if (['/register', '/login', '/recover', '/account/recovery', '/admin/access'].includes(path)) {
           const window = Math.floor(Date.now() / 900000);
           const ip = request.headers.get('CF-Connecting-IP') || 'unknown';
           const bucket = await sha256(`${window}:${ip}`);
           await env.DB.prepare('DELETE FROM auth_attempts WHERE window < ?').bind(window - 1).run();
           const attempt = await env.DB.prepare(`INSERT INTO auth_attempts (bucket, window, attempts) VALUES (?, ?, 1)
             ON CONFLICT(bucket) DO UPDATE SET attempts = attempts + 1 WHERE attempts < 20`).bind(bucket, window).run();
-          if (!attempt.meta.changes) return errorResponse(429, 'Too many sign-in or registration attempts. Try again later.', session);
+          if (!attempt.meta.changes) return errorResponse(429, 'Too many authentication attempts. Try again later.', session);
         }
         if (path === '/register') {
           const username = required(params, 'username', 40);
@@ -510,17 +556,59 @@ export default {
           const token = randomHex(32);
           const tokenHash = await sha256(token);
           const csrfToken = randomHex(32);
-          await env.DB.prepare('INSERT INTO sessions (token_hash, user_id, csrf, expires) VALUES (?, ?, ?, ?)').bind(tokenHash, user.id, csrfToken, Date.now() + 7 * 86400000).run();
+          const createdSession = await env.DB.prepare(`INSERT INTO sessions (token_hash, user_id, csrf, expires)
+            SELECT ?, id, ?, ? FROM users WHERE id=? AND password_hash=?`).bind(tokenHash, csrfToken, Date.now() + 7 * 86400000, user.id, user.password_hash).run();
+          if (!createdSession.meta.changes) return errorResponse(400, 'Invalid username or password.', session);
           return redirect('/dashboard', `tamriel_session=${token}; HttpOnly; Secure; SameSite=Lax; Path=/; Max-Age=${7 * 86400}`);
+        }
+        if (path === '/recover') {
+          const username = required(params, 'username', 40), code = required(params, 'code', 64), password = required(params, 'password', 128);
+          if (password.length < 12) throw new InputError('Password must be at least 12 characters.');
+          if (!/^[a-f0-9]{64}$/.test(code)) return errorResponse(400, 'Invalid username or recovery code.', session);
+          const tokenHash = await sha256(code), newHash = await hashPassword(password);
+          const results = await env.DB.batch([
+            env.DB.prepare(`UPDATE users SET password_hash=? WHERE id=(SELECT user_id FROM recovery_codes
+              WHERE token_hash=? AND user_id=(SELECT id FROM users WHERE username=?))`).bind(newHash, tokenHash, username),
+            env.DB.prepare(`DELETE FROM sessions WHERE user_id=(SELECT user_id FROM recovery_codes
+              WHERE token_hash=? AND user_id=(SELECT id FROM users WHERE username=?))`).bind(tokenHash, username),
+            env.DB.prepare(`DELETE FROM recovery_codes WHERE token_hash=? AND user_id=(SELECT id FROM users WHERE username=?)`).bind(tokenHash, username)
+          ]);
+          if (!results[0].meta.changes) return errorResponse(400, 'Invalid username or recovery code.', session);
+          return response('Password reset', `${notice('Password reset. All sessions were signed out and this code was consumed. Sign in and create a new recovery code.')}<p><a href="/login">Sign in</a></p>`, null);
         }
         if (!session) return errorResponse(401, 'Please sign in first.', session);
         if (params.get('csrf') !== session.csrf) return errorResponse(403, 'Invalid request token.', session);
+        if (path === '/admin/access') {
+          if (!session.can_manage_users) return errorResponse(404, 'Page not found.', session);
+          const userId = required(params, 'user_id', 64), rank = choice(params, 'rank', ['member', 'moderator', 'administrator']);
+          const manage = params.get('manage_users') === '1' ? 1 : 0, review = params.get('review_reports') === '1' ? 1 : 0;
+          if ((rank === 'member' && (manage || review)) || (rank === 'moderator' && manage)) return errorResponse(400, 'Invalid permissions for this rank.', session);
+          const password = required(params, 'password', 128), actor = await env.DB.prepare('SELECT password_hash FROM users WHERE id=?').bind(session.id).first();
+          if (!actor || !(await verifyPassword(password, actor.password_hash))) return errorResponse(400, 'Invalid password.', session);
+          const result = await env.DB.prepare(staffUpdateSql).bind(rank, manage, review, new Date().toISOString(), session.id, userId, actor.password_hash, session.csrf, Date.now(), rank, review).run();
+          if (!result.meta.changes) return errorResponse(403, 'You cannot make this change.', session);
+          return response('Permissions updated', `${notice('Permissions updated.')}<p><a href="/admin">Return to administration</a></p>`, session);
+        }
+        if (path === '/account/recovery') {
+          const password = required(params, 'password', 128);
+          const user = await env.DB.prepare('SELECT password_hash FROM users WHERE id=?').bind(session.id).first();
+          if (!user || !(await verifyPassword(password, user.password_hash))) return errorResponse(400, 'Invalid password.', session);
+          const code = randomHex(32);
+          const result = await env.DB.prepare(`INSERT INTO recovery_codes (user_id, token_hash, created)
+            SELECT id, ?, ? FROM users WHERE id=? AND password_hash=?
+            AND EXISTS (SELECT 1 FROM sessions WHERE user_id=? AND csrf=? AND expires>?)
+            ON CONFLICT(user_id) DO UPDATE SET token_hash=excluded.token_hash, created=excluded.created`)
+            .bind(await sha256(code), new Date().toISOString(), session.id, user.password_hash, session.id, session.csrf, Date.now()).run();
+          if (!result.meta.changes) return errorResponse(403, 'Session or password changed. Sign in again.', session);
+          return response('Recovery code', `${pageTitle('ACCOUNT RECOVERY', 'Save your recovery code.', 'It will not be shown again. Keep it secret.')}<div class="panel"><p><code>${esc(code)}</code></p><p>Creating a new code replaces this one. After using it, create another.</p><a href="/account">Return to account settings</a></div>`, session);
+        }
         const moderationAction = path.match(/^\/moderation\/([a-f0-9-]+)$/);
         if (moderationAction) {
           if (!session.is_moderator) return errorResponse(404, 'Page not found.', session);
           const status = choice(params, 'status', ['Reviewed', 'Dismissed']);
           const result = await env.DB.prepare(`UPDATE message_reports SET status=?, reviewer_id=?, reviewed=?
-            WHERE id=? AND status='Pending' AND sender_id!=? AND reporter_id!=?`).bind(status, session.id, new Date().toISOString(), moderationAction[1], session.id, session.id).run();
+            WHERE id=? AND status='Pending' AND sender_id!=? AND reporter_id!=?
+            AND EXISTS (SELECT 1 FROM staff_access a JOIN sessions x ON x.user_id=a.user_id WHERE a.user_id=? AND x.csrf=? AND x.expires>? AND (a.rank='owner' OR a.review_reports=1))`).bind(status, session.id, new Date().toISOString(), moderationAction[1], session.id, session.id, session.id, session.csrf, Date.now()).run();
           if (!result.meta.changes) return errorResponse(404, 'Pending report not found.', session);
           return redirect('/moderation');
         }
@@ -538,17 +626,20 @@ export default {
           return response('Report submitted', `${notice('Report submitted for review.')}<p><a href="/messages">Return to your inbox</a></p>`, session);
         }
         if (path === '/messages/send') {
-          const recipient = required(params, 'recipient', 40), body = required(params, 'body', 2000);
+          const characterId = optional(params, 'character_id', 64);
+          const recipient = characterId || required(params, 'recipient', 40), body = required(params, 'body', 2000);
           const window = Math.floor(Date.now() / 3600000);
           const attempt = await env.DB.prepare(`INSERT INTO message_attempts (user_id, window, attempts) VALUES (?, ?, 1)
             ON CONFLICT(user_id) DO UPDATE SET window=excluded.window, attempts=CASE WHEN message_attempts.window=excluded.window THEN message_attempts.attempts+1 ELSE 1 END
             WHERE message_attempts.window!=excluded.window OR message_attempts.attempts<20`).bind(session.id, window).run();
           if (!attempt.meta.changes) return errorResponse(429, 'Message limit reached. Try again later.', session);
+          const recipientCondition = characterId ? 'u.id=(SELECT owner_id FROM characters WHERE id=? AND is_public=1)' : 'u.username=?';
           const result = await env.DB.prepare(`INSERT INTO private_messages (id, sender_id, recipient_id, body, sent_at)
-            SELECT ?, ?, u.id, ?, ? FROM users u WHERE u.username=? AND u.id!=?
+            SELECT ?, ?, u.id, ?, ? FROM users u WHERE ${recipientCondition} AND u.id!=?
             AND NOT EXISTS (SELECT 1 FROM message_blocks b WHERE (b.blocker_id=u.id AND b.blocked_id=?) OR (b.blocker_id=? AND b.blocked_id=u.id))`)
             .bind(crypto.randomUUID(), session.id, body, new Date().toISOString(), recipient, session.id, session.id, session.id).run();
           if (!result.meta.changes) return errorResponse(400, 'Unable to deliver message.', session);
+          if (characterId) return response('Message sent', `${notice('Message sent.')}<p><a href="/messages">Go to your inbox</a></p>`, session);
           return redirect('/messages');
         }
         const messageAction = path.match(/^\/messages\/([a-f0-9-]+)\/(read|delete|block)$/);

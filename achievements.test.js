@@ -74,7 +74,20 @@ async function exerciseAchievements(request, region) {
   assert.equal((await get(comparisonPath)).status, 401);
   assert.equal((await get(comparisonPath, other.cookie)).status, 404);
   assert.match((await get(otherProfile, owner.cookie)).text, /Compare with my character/);
+  assert.match((await get(otherProfile, owner.cookie)).text, /Send player a message/);
+  assert.match((await get(otherProfile)).text, /Send player a message/);
+  assert.equal((await get(`/messages/compose?character=${otherId}`)).status, 401);
+  assert.equal((await get(`/messages/compose?character=${otherId}`, other.cookie)).status, 404);
+  assert.equal((await post('/messages/send', { csrf: otherToken, character_id: otherId, body: 'Self message' }, other.cookie)).status, 400);
+  assert.match((await get(`/messages/compose?character=${otherId}`, owner.cookie)).text, /Message the owner of Other hero/);
+  assert.equal((await post('/messages/send', { csrf: token, character_id: otherId, body: 'Hello from the profile' }, owner.cookie)).status, 200);
+  const inbox = (await get('/messages', other.cookie)).text;
+  assert.match(inbox, /Hello from the profile/);
+  const received = inbox.match(/action="(\/messages\/[a-f0-9-]+)\/block"/)[1];
+  assert.equal((await post(`${received}/block`, { csrf: otherToken }, other.cookie)).status, 303);
+  assert.equal((await post('/messages/send', { csrf: token, character_id: otherId, body: 'Blocked' }, owner.cookie)).status, 400);
   assert.doesNotMatch((await get(otherProfile, other.cookie)).text, /Compare with my character/);
+  assert.doesNotMatch((await get(otherProfile, other.cookie)).text, /Send player a message/);
   assert.match((await get(`/compare?character=${otherId}`, owner.cookie)).text, /Your character/);
   assert.equal((await get(`/compare?character=${otherId}&own=${otherId}`, owner.cookie)).status, 404);
   const ownComparison = await get(comparisonPath, owner.cookie);
@@ -84,6 +97,8 @@ async function exerciseAchievements(request, region) {
   assert.match(ownComparison.text, /No set effects or buffs are calculated/);
   assert.equal((await post(`${otherProfile}/edit`, { ...otherCharacter, is_public: '0' }, other.cookie)).status, 303);
   assert.equal((await get(comparisonPath, owner.cookie)).status, 404);
+  assert.equal((await get(`/messages/compose?character=${otherId}`, owner.cookie)).status, 404);
+  assert.equal((await post('/messages/send', { csrf: token, character_id: otherId, body: 'Private now' }, owner.cookie)).status, 400);
 }
 
 async function exerciseRecruitment(request) {
@@ -261,7 +276,7 @@ async function exerciseReporting(request, db) {
   assert.match(submitted.text, /Report submitted/);
   assert.equal((await post(`${message}/report`, { csrf: recipient.csrf, reason: 'again' }, recipient.cookie)).status, 404);
   assert.equal((await post(`${message}/delete`, { csrf: recipient.csrf }, recipient.cookie)).status, 303);
-  db.prepare('INSERT INTO moderators SELECT id FROM users WHERE username=?').run('report_moderator');
+  db.prepare("INSERT INTO staff_access (user_id, rank, review_reports, updated_at) SELECT id, 'moderator', 1, ? FROM users WHERE username=?").run(new Date().toISOString(), 'report_moderator');
   const queue = await get('/moderation', moderator.cookie);
   assert.equal(queue.status, 200);
   assert.match(queue.text, /&lt;bad message&gt;/);
@@ -269,7 +284,7 @@ async function exerciseReporting(request, db) {
   const action = queue.text.match(/action="(\/moderation\/[a-f0-9-]+)"/)[1];
   assert.equal((await post(action, { csrf: recipient.csrf, status: 'Reviewed' }, recipient.cookie)).status, 404);
   assert.equal((await post(action, { csrf: 'bad', status: 'Reviewed' }, moderator.cookie)).status, 403);
-  db.prepare('INSERT INTO moderators SELECT id FROM users WHERE username=?').run('report_sender');
+  db.prepare("INSERT INTO staff_access (user_id, rank, review_reports, updated_at) SELECT id, 'moderator', 1, ? FROM users WHERE username=?").run(new Date().toISOString(), 'report_sender');
   assert.doesNotMatch((await get('/moderation', sender.cookie)).text, /&lt;bad message&gt;/);
   assert.equal((await post(action, { csrf: sender.csrf, status: 'Reviewed' }, sender.cookie)).status, 404);
   assert.equal((await post(action, { csrf: moderator.csrf, status: 'Reviewed' }, moderator.cookie)).status, 303);
@@ -277,7 +292,7 @@ async function exerciseReporting(request, db) {
   assert.equal(db.prepare('SELECT status FROM message_reports').get().status, 'Reviewed');
   assert.equal((await post('/account/delete', { csrf: sender.csrf, confirmation: 'DELETE' }, sender.cookie)).status, 303);
   assert.equal(db.prepare('SELECT count(*) AS n FROM message_reports').get().n, 0);
-  db.prepare('DELETE FROM moderators').run();
+  db.prepare('DELETE FROM staff_access').run();
   assert.equal((await get('/moderation', moderator.cookie)).status, 404);
 }
 
@@ -304,6 +319,8 @@ test('Pages Worker achievement and recruitment workflows enforce privacy and own
   db.exec(fs.readFileSync(path.join(__dirname, 'migrations', '0006_group_finder.sql'), 'utf8'));
   db.exec(fs.readFileSync(path.join(__dirname, 'migrations', '0007_private_messages.sql'), 'utf8'));
   db.exec(fs.readFileSync(path.join(__dirname, 'migrations', '0008_message_reports.sql'), 'utf8'));
+  db.exec(fs.readFileSync(path.join(__dirname, 'migrations', '0009_recovery_codes.sql'), 'utf8'));
+  db.exec(fs.readFileSync(path.join(__dirname, 'migrations', '0010_staff_permissions.sql'), 'utf8'));
   t.after(() => db.close());
   const env = {
     DB: {
@@ -322,8 +339,10 @@ test('Pages Worker achievement and recruitment workflows enforce privacy and own
       async batch(statements) {
         db.exec('BEGIN');
         try {
-          for (const statement of statements) await statement.run();
+          const results = [];
+          for (const statement of statements) results.push(await statement.run());
           db.exec('COMMIT');
+          return results;
         } catch (error) {
           db.exec('ROLLBACK');
           throw error;
