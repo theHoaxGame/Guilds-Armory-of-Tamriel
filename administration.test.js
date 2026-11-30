@@ -121,6 +121,64 @@ async function exerciseModeration(request, db) {
   assert.equal((await post(`/moderation/holds/${blockedHold}/release`, form(owner), owner.cookie)).status, 303);
 }
 
+async function exerciseFeatured(request, db) {
+  const password = 'a secure password';
+  async function get(url, cookie = '') {
+    const r = await request(url, { headers: { cookie } });
+    return { status: r.status, text: await r.text() };
+  }
+  async function post(url, values, cookie = '') {
+    const r = await request(url, { method: 'POST', headers: { cookie, 'content-type': 'application/x-www-form-urlencoded' }, body: new URLSearchParams(values), redirect: 'manual' });
+    return { status: r.status, cookie: r.headers.get('set-cookie')?.split(';')[0] };
+  }
+  async function register(username) {
+    const user = await post('/register', { username, password });
+    assert.equal(user.status, 303);
+    user.csrf = (await get('/dashboard', user.cookie)).text.match(/name="csrf" value="([^"]+)"/)[1];
+    user.id = db.prepare('SELECT id FROM users WHERE username=?').get(username).id;
+    return user;
+  }
+  const owner = await register('featured_owner'), member = await register('featured_member');
+  const now = new Date().toISOString(), future = '2099-01-01T00:00:00.000Z', past = '2000-01-01T00:00:00.000Z';
+  db.prepare("INSERT INTO staff_access (user_id,rank,updated_at) VALUES (?,'owner',?)").run(owner.id, now);
+  const guild = randomUUID(), normalGuild = randomUUID(), privateGuild = randomUUID(), event = randomUUID(), normalEvent = randomUUID(), privateEvent = randomUUID(), pastEvent = randomUUID(), discord = randomUUID(), normalDiscord = randomUUID();
+  for (const [id, name, visible] of [[guild, 'Featured guild', 1], [normalGuild, 'Ordinary guild', 1], [privateGuild, 'Secret guild', 0]]) {
+    db.prepare("INSERT INTO guilds (id,owner_id,name,platform,region,alliance,is_public,updated,member_count) VALUES (?, ?, ?, 'PC/Mac', 'North America', 'Aldmeri Dominion', ?, ?, 1)").run(id, member.id, name, visible, now);
+  }
+  for (const [id, name, date] of [[event, 'Featured event', future], [pastEvent, 'Past featured event', past]]) {
+    db.prepare("INSERT INTO guild_events (id,guild_id,name,starts_at,capacity,created) VALUES (?,?,?,?,12,?)").run(id, guild, name, date, now);
+  }
+  db.prepare("INSERT INTO guild_events (id,guild_id,name,starts_at,capacity,created) VALUES (?,?,?,?,12,?)").run(normalEvent, guild, 'Ordinary event', '2098-01-01T00:00:00.000Z', now);
+  db.prepare("INSERT INTO guild_events (id,guild_id,name,starts_at,capacity,created) VALUES (?,?,?,?,12,?)").run(privateEvent, privateGuild, 'Secret event', future, now);
+  for (const [id, name] of [[discord, 'Featured discord'], [normalDiscord, 'Ordinary discord']]) {
+    db.prepare("INSERT INTO discord_communities (id,owner_id,name,invite,platform,region,is_public,updated) VALUES (?,?,?,'https://discord.gg/example','Any','Any',1,?)").run(id, member.id, name, now);
+  }
+  const toggle = (actor, type, id, featured, extra = {}) => post('/admin/featured', { csrf: actor.csrf, password, type, id, featured: String(featured), ...extra }, actor.cookie);
+  assert.equal((await get('/admin/featured', member.cookie)).status, 404);
+  assert.equal((await toggle(member, 'guild', guild, 1)).status, 404);
+  assert.equal((await toggle(owner, 'guild', guild, 1, { csrf: 'invalid' })).status, 403);
+  assert.equal((await toggle(owner, 'guild', guild, 1, { password: 'wrong password' })).status, 400);
+  for (const [type, id] of [['guild', guild], ['guild', privateGuild], ['event', event], ['event', privateEvent], ['event', pastEvent], ['discord', discord]]) {
+    assert.equal((await toggle(owner, type, id, 1)).status, 303);
+  }
+  assert.equal(db.prepare('SELECT count(*) AS n FROM featured_audit').get().n, 6);
+  assert.match((await get('/admin/featured?q=Featured', owner.cookie)).text, /Featured guild/);
+  const guildPage = (await get('/guilds')).text;
+  assert.ok(guildPage.indexOf('Featured guild') < guildPage.indexOf('Ordinary guild'));
+  assert.doesNotMatch(guildPage, /Secret guild/);
+  assert.match(guildPage, /class="eyebrow">Featured/);
+  const eventPage = (await get('/events')).text;
+  assert.match(eventPage, /Featured event/);
+  assert.ok(eventPage.indexOf('Featured event') < eventPage.indexOf('Ordinary event'));
+  assert.doesNotMatch(eventPage, /Secret event/);
+  assert.doesNotMatch(eventPage, /Past featured event/);
+  const discordPage = (await get('/communities')).text;
+  assert.ok(discordPage.indexOf('Featured discord') < discordPage.indexOf('Ordinary discord'));
+  assert.equal((await toggle(owner, 'guild', guild, 0)).status, 303);
+  assert.equal(db.prepare('SELECT featured FROM guilds WHERE id=?').get(guild).featured, 0);
+  assert.equal(db.prepare('SELECT count(*) AS n FROM featured_audit').get().n, 7);
+}
+
 test('moderation migration preserves existing staff and reports without granting enforcement', () => {
   const db = new DatabaseSync(':memory:');
   try {
@@ -137,7 +195,7 @@ test('moderation migration preserves existing staff and reports without granting
   } finally { db.close(); }
 });
 
-for (const [label, exercise] of [['administration', exerciseAdministration], ['moderation holds', exerciseModeration]]) test(`local ${label} enforces permission boundaries`, async t => {
+for (const [label, exercise] of [['administration', exerciseAdministration], ['moderation holds', exerciseModeration], ['featured listings', exerciseFeatured]]) test(`local ${label} enforces permission boundaries`, async t => {
   const db = openDatabase(':memory:');
   const server = http.createServer(createApp(db));
   await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
@@ -146,7 +204,7 @@ for (const [label, exercise] of [['administration', exerciseAdministration], ['m
   await exercise((url, options) => fetch(origin + url, options), db);
 });
 
-for (const [label, exercise] of [['administration', exerciseAdministration], ['moderation holds', exerciseModeration]]) test(`Pages ${label} enforces permission boundaries`, async t => {
+for (const [label, exercise] of [['administration', exerciseAdministration], ['moderation holds', exerciseModeration], ['featured listings', exerciseFeatured]]) test(`Pages ${label} enforces permission boundaries`, async t => {
   const db = new DatabaseSync(':memory:');
   for (const migration of fs.readdirSync(path.join(__dirname, 'migrations')).filter(f => f.endsWith('.sql')).sort()) db.exec(fs.readFileSync(path.join(__dirname, 'migrations', migration), 'utf8'));
   t.after(() => db.close());

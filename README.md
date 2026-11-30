@@ -107,9 +107,20 @@ Guild owners can create, edit and delete events, and signed-in users can registe
 with a role or cancel. Capacity-based waitlist positions update automatically;
 no notifications are sent. Times are entered and displayed in UTC. Event
 officer management and role-specific capacity limits are not included.
+Administrators with user-management access can manually mark guilds, events and
+Discord communities as featured in Administration. Featured public listings
+are labeled and appear first in their matching directory; private listings and
+past events stay hidden. Changes are audited. This is not a payment system:
+there are no purchases, billing, subscriptions or automatic expiry.
 The group finder supports player-created public listings, platform and region
 filters, role selection and capacity waitlists. Group owners can close or
-delete listings; notifications and role-specific limits are not included.
+delete listings. Groups and registrations become unavailable 12 hours after
+the scheduled start and are deleted by periodic cleanup. The Pages deployment
+requires the separate `group-cleanup` Worker and its minute-by-minute Cron
+Trigger for cleanup without website traffic; local server startup runs a
+cleanup and repeats it every minute while running. Group leaders and players
+can message each other through the private inbox. Automatic registration
+notifications and role-specific limits are not included.
 Signed-in users can message the owner of another public character or guild
 from its profile, or send private website messages by website username, reply,
 mark messages read, delete received messages and block senders. The navigation

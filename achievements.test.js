@@ -337,10 +337,31 @@ async function exerciseRecruitment(request, db) {
   assert.equal((await post('/groups/new', { ...groupData, capacity: '0' }, owner.cookie)).status, 400);
   const group = await post('/groups/new', groupData, owner.cookie);
   assert.equal(group.status, 303);
+  assert.match((await get('/groups')).text, /12 hours after the scheduled start/);
+  assert.match((await get('/groups/new', owner.cookie)).text, /12 hours after the scheduled start/);
+  const groupId = group.location.split('/').pop();
   assert.match((await get('/groups?platform=PC%2FMac&region=North+America')).text, /&lt;Trial group&gt;/);
   assert.doesNotMatch((await get('/groups?region=Europe')).text, /Trial group/);
   assert.equal((await post(`${group.location}/register`, { csrf: applicant.csrf, role: 'Tank' }, applicant.cookie)).status, 303);
   assert.equal((await post(`${group.location}/register`, { csrf: outsider.csrf, role: 'Healer' }, outsider.cookie)).status, 303);
+  const applicantSequence = db.prepare('SELECT sequence FROM group_registrations WHERE group_id=? AND user_id=?').get(groupId, applicantId).sequence;
+  assert.match((await get(group.location, applicant.cookie)).text, /Message group leader/);
+  assert.doesNotMatch((await get(group.location)).text, /Message group leader/);
+  assert.doesNotMatch((await get(group.location, owner.cookie)).text, /Message group leader/);
+  assert.match((await get(group.location, owner.cookie)).text, /Message applicant/);
+  assert.doesNotMatch((await get(group.location, outsider.cookie)).text, /Message applicant/);
+  const leaderCompose = await get(`/messages/compose?group=${groupId}`, applicant.cookie);
+  assert.match(leaderCompose.text, /Message recruiter about &lt;Trial group&gt;/);
+  assert.match(leaderCompose.text, /name="recipient" value="recruiter"/);
+  assert.equal((await post('/messages/send', { csrf: applicant.csrf, recipient: 'recruiter', body: 'Question for group leader' }, applicant.cookie)).status, 303);
+  assert.match((await get('/messages', owner.cookie)).text, /Question for group leader/);
+  const candidateCompose = await get(`/messages/compose?group=${groupId}&candidate=${applicantSequence}`, owner.cookie);
+  assert.match(candidateCompose.text, /name="recipient" value="applicant"/);
+  assert.equal((await post('/messages/send', { csrf: owner.csrf, recipient: 'applicant', body: 'Hello group candidate' }, owner.cookie)).status, 303);
+  assert.match((await get('/messages', applicant.cookie)).text, /Hello group candidate/);
+  assert.equal((await get(`/messages/compose?group=${groupId}&candidate=${applicantSequence}`, outsider.cookie)).status, 404);
+  assert.equal((await get(`/messages/compose?group=${groupId}&candidate=0`, owner.cookie)).status, 404);
+  assert.equal((await get(`/messages/compose?group=${groupId}`, owner.cookie)).status, 404);
   assert.match((await get('/groups/mine', outsider.cookie)).text, /Waitlisted · position 1/);
   assert.doesNotMatch((await get(group.location)).text, /applicant · Tank/);
   assert.match((await get(group.location, owner.cookie)).text, /applicant · Tank · Registered/);
@@ -349,11 +370,21 @@ async function exerciseRecruitment(request, db) {
   assert.doesNotMatch((await get('/groups')).text, /Trial group/);
   assert.equal((await post(`${group.location}/register`, { csrf: outsider.csrf, role: 'Healer' }, outsider.cookie)).status, 404);
   assert.equal((await post(`${group.location}/cancel`, { csrf: applicant.csrf }, applicant.cookie)).status, 303);
+  assert.equal((await get(`/messages/compose?group=${groupId}&candidate=${applicantSequence}`, owner.cookie)).status, 404);
   assert.match((await get('/groups/mine', outsider.cookie)).text, /Registered/);
   assert.equal((await post(`${group.location}/status`, { csrf: owner.csrf, open: '1' }, owner.cookie)).status, 303);
   assert.equal((await post(`${group.location}/delete`, { csrf: outsider.csrf, confirm: '1' }, outsider.cookie)).status, 404);
   assert.equal((await post(`${group.location}/delete`, { csrf: owner.csrf, confirm: '1' }, owner.cookie)).status, 303);
   assert.equal((await get(group.location)).status, 404);
+  const expiredId = crypto.randomUUID(), retainedId = crypto.randomUUID();
+  const insertGroup = db.prepare('INSERT INTO groups (id,owner_id,title,platform,region,starts_at,capacity,created) VALUES (?, ?, ?, ?, ?, ?, ?, ?)');
+  insertGroup.run(expiredId, ownerId, 'Expired group', 'PC/Mac', 'North America', new Date(Date.now() - 12 * 3600000 - 1000).toISOString(), 4, new Date().toISOString());
+  insertGroup.run(retainedId, ownerId, 'Recent group', 'PC/Mac', 'North America', new Date(Date.now() - 12 * 3600000 + 60000).toISOString(), 4, new Date().toISOString());
+  db.prepare('INSERT INTO group_registrations (group_id,user_id,role,created) VALUES (?, ?, ?, ?)').run(expiredId, applicantId, 'Tank', new Date().toISOString());
+  assert.equal((await get(`/groups/${expiredId}`, owner.cookie)).status, 404);
+  assert.equal(db.prepare('SELECT COUNT(*) AS count FROM group_registrations WHERE group_id=?').get(expiredId).count, 0);
+  assert.equal((await get(`/groups/${retainedId}`, owner.cookie)).status, 200);
+  assert.match((await get('/groups/mine', owner.cookie)).text, /Recent group/);
   assert.equal((await post(`${guild.location}/edit`, { ...guildData, recruitment: 'Closed' }, owner.cookie)).status, 303);
   assert.equal((await post('/applications', { ...data, csrf: outsider.csrf }, outsider.cookie)).status, 400);
   assert.equal((await post('/account/delete', { csrf: 'bad', confirmation: 'DELETE' }, applicant.cookie)).status, 403);
@@ -530,6 +561,27 @@ async function exerciseCommunities(request, db) {
   assert.match((await get('/moderation', reviewer.cookie)).text, /discord: &lt;Community&gt;/);
 }
 
+test('scheduled group cleanup deletes expired groups and registrations in bounded batches', async () => {
+  const db = openDatabase(':memory:');
+  try {
+    db.prepare('INSERT INTO users (id, username, password_hash) VALUES (?, ?, ?)').run('owner', 'cleanup-owner', 'hash');
+    db.prepare('INSERT INTO users (id, username, password_hash) VALUES (?, ?, ?)').run('player', 'cleanup-player', 'hash');
+    const insert = db.prepare('INSERT INTO groups (id,owner_id,title,platform,region,starts_at,capacity,created) VALUES (?, ?, ?, ?, ?, ?, ?, ?)');
+    const expired = new Date(Date.now() - 12 * 3600000 - 1000).toISOString();
+    const retained = new Date(Date.now() - 12 * 3600000 + 60000).toISOString();
+    for (let i = 0; i < 101; i++) insert.run(`expired-${i}`, 'owner', 'Expired', 'PC/Mac', 'North America', expired, 4, expired);
+    insert.run('retained', 'owner', 'Retained', 'PC/Mac', 'North America', retained, 4, retained);
+    db.prepare('INSERT INTO group_registrations (group_id,user_id,role,created) VALUES (?, ?, ?, ?)').run('expired-0', 'player', 'Tank', expired);
+    const source = fs.readFileSync(path.join(__dirname, 'group-cleanup', 'index.js'), 'utf8');
+    const worker = (await import(`data:text/javascript;base64,${Buffer.from(source).toString('base64')}`)).default;
+    let queries = 0;
+    await worker.scheduled({}, { DB: { prepare(sql) { return { bind(...args) { return { async run() { queries++; return { meta: db.prepare(sql).run(...args) }; } }; } }; } } });
+    assert.equal(queries, 2);
+    assert.deepEqual(db.prepare('SELECT id FROM groups').all().map(row => row.id), ['retained']);
+    assert.equal(db.prepare('SELECT COUNT(*) AS count FROM group_registrations').get().count, 0);
+  } finally { db.close(); }
+});
+
 test('trial progress migration preserves existing achievements and cascades with character deletion', () => {
   const db = new DatabaseSync(':memory:');
   try {
@@ -597,6 +649,7 @@ test('Pages Worker achievement and recruitment workflows enforce privacy and own
   db.exec(fs.readFileSync(path.join(__dirname, 'migrations', '0016_content_moderation.sql'), 'utf8'));
   db.exec(fs.readFileSync(path.join(__dirname, 'migrations', '0017_two_factor.sql'), 'utf8'));
   db.exec(fs.readFileSync(path.join(__dirname, 'migrations', '0018_trial_progress.sql'), 'utf8'));
+  db.exec(fs.readFileSync(path.join(__dirname, 'migrations', '0019_featured_listings.sql'), 'utf8'));
   t.after(() => db.close());
   const env = {
     DB: {

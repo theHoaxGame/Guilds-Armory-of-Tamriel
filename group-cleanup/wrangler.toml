@@ -1,0 +1,12 @@
+name = "tamriel-community-group-cleanup"
+main = "index.js"
+compatibility_date = "2026-11-30"
+workers_dev = false
+
+[triggers]
+crons = ["* * * * *"]
+
+[[d1_databases]]
+binding = "DB"
+database_name = "tamriel-community-beta"
+database_id = "907c00a4-a8c0-46cb-b59f-47a4201970b1"

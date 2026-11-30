@@ -21,6 +21,12 @@ const activityLevels = ['Low', 'Moderate', 'Active', 'Very Active'];
 const eventRoles = ['Damage', 'Tank', 'Healer', 'Flexible'];
 const languages = ['English', 'German', 'French', 'Spanish', 'Dutch', 'Italian', 'Polish', 'Russian', 'Portuguese', 'Japanese', 'Chinese'];
 const maxBody = 64 * 1024;
+const groupRetentionMs = 12 * 60 * 60 * 1000;
+const groupExpiryNotice = '<p class="muted">Groups and their registrations become unavailable 12 hours after the scheduled start and are deleted by periodic cleanup.</p>';
+function groupCutoff() { return new Date(Date.now() - groupRetentionMs).toISOString(); }
+function cleanupGroups(db) {
+  return db.prepare('DELETE FROM groups WHERE id IN (SELECT id FROM groups WHERE starts_at <= ? ORDER BY starts_at LIMIT 100)').run(groupCutoff());
+}
 const sessionAge = 7 * 24 * 60 * 60;
 const buildCategories = ['Trial DPS', 'Dungeon DPS', 'Solo PvE', 'Tank', 'Healer', 'PvP', 'Battlegrounds', 'Cyrodiil', 'Infinite Archive', 'Overland'];
 
@@ -249,6 +255,11 @@ function openDatabase(filename) {
     try { db.exec(fs.readFileSync(path.join(__dirname, 'migrations', '0016_content_moderation.sql'), 'utf8')); db.exec('COMMIT'); }
     catch (error) { db.exec('ROLLBACK'); throw error; }
   }
+  if (!db.prepare('PRAGMA table_info(guilds)').all().some(column => column.name === 'featured')) {
+    db.exec('BEGIN');
+    try { db.exec(fs.readFileSync(path.join(__dirname, 'migrations', '0019_featured_listings.sql'), 'utf8')); db.exec('COMMIT'); }
+    catch (error) { db.exec('ROLLBACK'); throw error; }
+  }
   db.exec(fs.readFileSync(path.join(__dirname, 'migrations', '0017_two_factor.sql'), 'utf8'));
   return db;
 }
@@ -366,7 +377,7 @@ function holdNotice(hold) {
 const reportTargets = {
   characters: { table: 'characters', type: 'character', title: 'name', snapshot: "account_name || ' · ' || race || ' · ' || class || ' · ' || alliance || ' · ' || title", publicFilter: 'is_public=1' },
   guilds: { table: 'guilds', type: 'guild', title: 'name', snapshot: 'description', publicFilter: 'is_public=1' },
-  groups: { table: 'groups', type: 'group', title: 'title', snapshot: 'description', publicFilter: '1=1' },
+  groups: { table: 'groups', type: 'group', title: 'title', snapshot: 'description', publicFilter: "starts_at > strftime('%Y-%m-%dT%H:%M:%fZ','now','-12 hours')" },
   communities: { table: 'discord_communities', type: 'discord', title: 'name', snapshot: "description || ' · Invite: ' || invite", publicFilter: 'is_public=1' }
 };
 function adminView(users, session, query) {
@@ -377,7 +388,12 @@ function adminView(users, session, query) {
     const form = editable ? `<form method="post" action="/admin/access" class="form-grid">${csrf(session)}<input type="hidden" name="user_id" value="${esc(u.id)}"><label>Rank<select name="rank">${options.map(rank => `<option value="${rank}" ${rank === u.rank ? 'selected' : ''}>${esc(rank)}</option>`).join('')}</select></label><label class="check"><input type="checkbox" name="manage_users" value="1" ${u.manage_users ? 'checked' : ''}> Manage users and staff access (administrators only)</label><label class="check"><input type="checkbox" name="review_reports" value="1" ${u.review_reports ? 'checked' : ''}> Review reports</label><label class="check"><input type="checkbox" name="moderate_content" value="1" ${u.moderate_content ? 'checked' : ''}> Place and release listing holds (requires report review)</label>${field('password', 'Your current password', '', { type: 'password', required: true, max: 128 })}<button class="button">Save permissions</button></form>` : '<p class="muted">Your own account and accounts of equal or higher rank cannot be edited here.</p>';
     return `<article class="panel"><h2>${esc(u.username)}</h2><p>Rank: ${esc(u.rank)}</p>${form}</article>`;
   }).join('');
-  return `${pageTitle('ADMINISTRATION', 'Manage users.', 'Ranks limit whom staff can manage. Only explicitly granted permissions are available.')}<form method="get" action="/admin" class="panel filters">${field('q', 'Search website username', query, { max: 40 })}<button class="button">Search</button></form><p class="muted">Members have no staff permissions. Administrators may manage only lower ranks and cannot grant permissions they do not have. Owners are appointed outside the site.</p><div class="profile-list">${cards || notice('No users found.')}</div>`;
+  return `${pageTitle('ADMINISTRATION', 'Manage users.', 'Ranks limit whom staff can manage. Only explicitly granted permissions are available.')}<p><a class="button secondary" href="/admin/featured">Manage featured listings</a></p><form method="get" action="/admin" class="panel filters">${field('q', 'Search website username', query, { max: 40 })}<button class="button">Search</button></form><p class="muted">Members have no staff permissions. Administrators may manage only lower ranks and cannot grant permissions they do not have. Owners are appointed outside the site.</p><div class="profile-list">${cards || notice('No users found.')}</div>`;
+}
+const featuredTables = { guild: 'guilds', event: 'guild_events', discord: 'discord_communities' };
+function featuredAdminView(listings, session, query) {
+  const cards = listings.map(item => `<article class="panel"><h3>${esc(item.name)}</h3><p>${esc(item.type)} · ${item.is_public ? 'Public' : 'Private'} · ${item.featured ? 'Featured' : 'Not featured'}</p><form method="post" action="/admin/featured" class="form-grid">${csrf(session)}<input type="hidden" name="type" value="${esc(item.type)}"><input type="hidden" name="id" value="${esc(item.id)}"><input type="hidden" name="featured" value="${item.featured ? '0' : '1'}">${field('password', 'Your current password', '', { type: 'password', required: true, max: 128 })}<button class="button">${item.featured ? 'Remove featured status' : 'Make featured'}</button></form></article>`).join('');
+  return `${pageTitle('ADMINISTRATION', 'Featured listings.', 'Manually promote guilds, events and Discord communities.')}<p>Featured listings appear first in their matching public directory and are labeled. Private listings remain private; past events remain hidden. No payments or subscriptions are collected.</p><form method="get" class="panel filters">${field('q', 'Search listing name', query, { max: 120 })}<button class="button">Search</button></form><p class="muted">Showing up to 100 matches per listing type.</p><div class="profile-list">${cards || notice('No listings found.')}</div><p><a href="/admin">Return to administration</a></p>`;
 }
 const staffUpdateSql = `INSERT INTO staff_access (user_id, rank, manage_users, review_reports, moderate_content, updated_by, updated_at)
   SELECT target.id, ?, ?, ?, ?, actor.user_id, ? FROM users target JOIN staff_access actor ON actor.user_id=?
@@ -591,7 +607,7 @@ function communityForm(entry, session, action) {
     <button class="button">Save community</button></form>`;
 }
 function communityCards(entries, showPrivacy) {
-  return entries.map(c => `<a class="profile-card" href="/communities/${c.id}"><span class="avatar">✦</span><div><h3>${esc(c.name)}</h3><p>${esc(c.platform)} · ${esc(c.region)}${showPrivacy ? ` · ${c.is_public ? 'Public' : 'Private'}` : ''}</p></div><b>↗</b></a>`).join('');
+  return entries.map(c => `<a class="profile-card" href="/communities/${c.id}"><span class="avatar">✦</span><div>${c.featured ? '<span class="eyebrow">Featured</span>' : ''}<h3>${esc(c.name)}</h3><p>${esc(c.platform)} · ${esc(c.region)}${showPrivacy ? ` · ${c.is_public ? 'Public' : 'Private'}` : ''}</p></div><b>↗</b></a>`).join('');
 }
 function communityPage(c, owner, session) {
   const invite = discordInvite(c.invite);
@@ -759,6 +775,7 @@ function createApp(db, config = {}) {
     try {
       const url = new URL(req.url, 'http://localhost');
       const p = url.pathname;
+      if (p === '/groups' || p.startsWith('/groups/') || (p === '/messages/compose' && url.searchParams.has('group'))) cleanupGroups(db);
       if (req.method === 'GET' && p === '/style.css') {
         res.writeHead(200, { 'Content-Type': 'text/css; charset=utf-8', 'X-Content-Type-Options': 'nosniff' }); return res.end(fs.readFileSync(path.join(__dirname, 'style.css')));
       }
@@ -828,9 +845,9 @@ function createApp(db, config = {}) {
           AND (? = '' OR guilds.platform = ?) AND (? = '' OR guilds.region = ?) AND (? = '' OR guilds.alliance = ?)
           AND (? = '' OR guild_focuses.focus = ?) AND (? = '' OR guilds.recruitment = ?)
           AND (? = 0 OR guilds.beginner_friendly = 1)
-          ORDER BY guilds.member_count DESC, guilds.name COLLATE NOCASE LIMIT 100`)
+          ORDER BY guilds.featured DESC, guilds.member_count DESC, guilds.name COLLATE NOCASE LIMIT 100`)
           .all(like, platform, platform, region, region, alliance, alliance, focus, focus, recruitment, recruitment, beginner ? 1 : 0);
-        const cards = results.map(g => `<a class="guild-card" href="/guilds/${g.id}" style="--guild-accent:${esc(g.accent)}"><div class="guild-emblem">${esc(g.name[0].toUpperCase())}</div><div><h3>${esc(g.name)}</h3><p>${esc(g.platform)} · ${esc(g.region)} · ${esc(g.alliance)}</p><span>${esc(g.member_count)} members · ${esc(g.recruitment)} recruitment · ${esc(g.activity)} activity</span></div><b>↗</b></a>`).join('');
+        const cards = results.map(g => `<a class="guild-card" href="/guilds/${g.id}" style="--guild-accent:${esc(g.accent)}"><div class="guild-emblem">${esc(g.name[0].toUpperCase())}</div><div>${g.featured ? '<span class="eyebrow">Featured</span>' : ''}<h3>${esc(g.name)}</h3><p>${esc(g.platform)} · ${esc(g.region)} · ${esc(g.alliance)}</p><span>${esc(g.member_count)} members · ${esc(g.recruitment)} recruitment · ${esc(g.activity)} activity</span></div><b>↗</b></a>`).join('');
         return send(res, 200, `${pageTitle('TAMRIEL GUILDS', 'Find your community.', 'Search guild profiles submitted by their owners and recruiters.')}<form class="filters panel" method="get">${field('q', 'Guild name', q)}${select('platform', 'Platform', guildPlatforms, platform, true)}${select('region', 'Region', serverRegions, region, true)}${select('alliance', 'Alliance', alliances, alliance, true)}${select('focus', 'Guild focus', guildFocuses, focus, true)}${select('recruitment', 'Recruitment', ['Open', 'Limited', 'Closed'], recruitment, true)}<label class="check"><input type="checkbox" name="beginner" value="1" ${beginner ? 'checked' : ''}> Beginner friendly</label><button class="button">Search guilds</button></form><div class="section-title"><h2>Guilds</h2><p>Showing up to 100 community-submitted listings</p></div><div class="guild-list">${cards || notice('No public guilds match this search. Create the first listing if you lead or recruit for a guild.')}</div><div class="actions">${session ? '<a class="button" href="/guilds/new">Add a guild</a>' : '<a class="button" href="/register">Create an account to add a guild</a>'}</div>`, session);
       }
       if (req.method === 'GET' && p === '/guilds/new' && session) return send(res, 200, `${pageTitle('TAMRIEL GUILDS', 'Add your guild.', 'Create a public, community-submitted guild profile.')}${guildForm({}, session, '/guilds/new')}`, session);
@@ -861,8 +878,8 @@ function createApp(db, config = {}) {
       }
       if (req.method === 'GET' && p === '/events') {
         const events = db.prepare(`SELECT e.*, g.name AS guild_name FROM guild_events e JOIN guilds g ON g.id=e.guild_id
-          WHERE (g.is_public=1 OR g.owner_id=?) AND e.starts_at>? ORDER BY e.starts_at LIMIT 100`).all(session?.id || '', new Date().toISOString());
-        const cards = events.map(e => `<a class="profile-card" href="/events/${e.id}"><div><h3>${esc(e.name)}</h3><p>${esc(e.guild_name)} · ${stamp(e.starts_at)} · ${e.capacity} places</p></div><b>↗</b></a>`).join('');
+          WHERE (g.is_public=1 OR g.owner_id=?) AND e.starts_at>? ORDER BY e.featured DESC, e.starts_at LIMIT 100`).all(session?.id || '', new Date().toISOString());
+        const cards = events.map(e => `<a class="profile-card" href="/events/${e.id}"><div>${e.featured ? '<span class="eyebrow">Featured</span>' : ''}<h3>${esc(e.name)}</h3><p>${esc(e.guild_name)} · ${stamp(e.starts_at)} · ${e.capacity} places</p></div><b>↗</b></a>`).join('');
         return send(res, 200, `${pageTitle('TAMRIEL GUILDS', 'Upcoming events.', 'Community-hosted events and waitlists. Times are UTC.')}<div class="actions">${session ? '<a class="button" href="/events/new">Create event</a><a class="button secondary" href="/events/mine">My registrations</a>' : '<a class="button" href="/login">Sign in to register</a>'}</div><div class="profile-list">${cards || notice('No upcoming events.')}</div>`, session);
       }
       if (req.method === 'GET' && p === '/groups') {
@@ -870,29 +887,29 @@ function createApp(db, config = {}) {
         const groups = db.prepare(`SELECT * FROM groups WHERE is_open=1 AND starts_at>?
           AND (?='' OR platform=?) AND (?='' OR region=?) ORDER BY starts_at LIMIT 100`).all(new Date().toISOString(), platform, platform, region, region);
         const cards = groups.map(g => `<a class="profile-card" href="/groups/${g.id}"><div><h3>${esc(g.title)}</h3><p>${esc(g.platform)} · ${esc(g.region)} · ${stamp(g.starts_at)} · ${g.capacity} places</p></div><b>↗</b></a>`).join('');
-        return send(res, 200, `${pageTitle('TAMRIEL COMMUNITY', 'Find a group.', 'Discover player-created groups. Times are UTC.')}<form method="get" class="filters panel">${select('platform', 'Platform', guildPlatforms, platform, true)}${select('region', 'Region', serverRegions, region, true)}<button class="button">Search</button></form><div class="actions">${session ? '<a class="button" href="/groups/new">Create group</a><a class="button secondary" href="/groups/mine">My groups</a>' : '<a class="button" href="/login">Sign in to join</a>'}</div><div class="profile-list">${cards || notice('No upcoming groups match this search.')}</div>`, session);
+        return send(res, 200, `${pageTitle('TAMRIEL COMMUNITY', 'Find a group.', 'Discover player-created groups. Times are UTC.')}${groupExpiryNotice}<form method="get" class="filters panel">${select('platform', 'Platform', guildPlatforms, platform, true)}${select('region', 'Region', serverRegions, region, true)}<button class="button">Search</button></form><div class="actions">${session ? '<a class="button" href="/groups/new">Create group</a><a class="button secondary" href="/groups/mine">My groups</a>' : '<a class="button" href="/login">Sign in to join</a>'}</div><div class="profile-list">${cards || notice('No upcoming groups match this search.')}</div>`, session);
       }
       if (req.method === 'GET' && p === '/groups/new' && session) {
-        return send(res, 200, `${pageTitle('GROUP FINDER', 'Create a group.', 'Listings are public and player-submitted. Times are UTC.')}<form class="panel form-grid" method="post" action="/groups/new">${csrf(session)}${field('title', 'Group title', '', { required: true })}${field('description', 'Description', '', { textarea: true, max: 2000 })}${select('platform', 'Platform', guildPlatforms)}${select('region', 'Region', serverRegions)}${field('starts_at', 'Start time (UTC)', '', { type: 'datetime-local', required: true })}${field('capacity', 'Capacity (1–100)', '4', { type: 'number', required: true })}<p class="muted full">Only the owner can see the full roster; players can see their own registration. Overflow registrations are waitlisted in order. No notifications are sent.</p><button class="button">Create group</button></form>`, session);
+        return send(res, 200, `${pageTitle('GROUP FINDER', 'Create a group.', 'Listings are public and player-submitted. Times are UTC.')}${groupExpiryNotice}<form class="panel form-grid" method="post" action="/groups/new">${csrf(session)}${field('title', 'Group title', '', { required: true })}${field('description', 'Description', '', { textarea: true, max: 2000 })}${select('platform', 'Platform', guildPlatforms)}${select('region', 'Region', serverRegions)}${field('starts_at', 'Start time (UTC)', '', { type: 'datetime-local', required: true })}${field('capacity', 'Capacity (1–100)', '4', { type: 'number', required: true })}<p class="muted full">Only the owner can see the full roster; players can see their own registration. Overflow registrations are waitlisted in order. No notifications are sent.</p><button class="button">Create group</button></form>`, session);
       }
       if (req.method === 'GET' && p === '/groups/mine' && session) {
-        const owned = db.prepare('SELECT * FROM groups WHERE owner_id=? ORDER BY starts_at DESC').all(session.id);
+        const owned = db.prepare('SELECT * FROM groups WHERE owner_id=? AND starts_at>? ORDER BY starts_at DESC').all(session.id, groupCutoff());
         const registrations = db.prepare(`SELECT g.*, r.role, (SELECT COUNT(*) FROM group_registrations earlier
           WHERE earlier.group_id=r.group_id AND earlier.sequence<=r.sequence) AS position
-          FROM group_registrations r JOIN groups g ON g.id=r.group_id WHERE r.user_id=? ORDER BY g.starts_at`).all(session.id);
+          FROM group_registrations r JOIN groups g ON g.id=r.group_id WHERE r.user_id=? AND g.starts_at>? ORDER BY g.starts_at`).all(session.id, groupCutoff());
         const ownedCards = owned.map(g => `<a class="profile-card" href="/groups/${g.id}"><div><h3>${esc(g.title)}</h3><p>${stamp(g.starts_at)} · ${g.is_open ? 'Open' : 'Closed'}</p></div><b>↗</b></a>`).join('');
         const cards = registrations.map(g => `<article class="panel"><h3><a href="/groups/${g.id}">${esc(g.title)}</a></h3><p>${stamp(g.starts_at)} · ${esc(g.role)} · ${g.position <= g.capacity ? 'Registered' : `Waitlisted · position ${g.position - g.capacity}`}</p><form method="post" action="/groups/${g.id}/cancel">${csrf(session)}<button class="button secondary">Cancel registration</button></form></article>`).join('');
-        return send(res, 200, `${pageTitle('GROUP FINDER', 'My groups.', 'Manage your listings and registrations.')}<h2>Your listings</h2><div class="profile-list">${ownedCards || notice('No group listings.')}</div><h2>Your registrations</h2><div class="details-grid">${cards || notice('No group registrations.')}</div>`, session);
+        return send(res, 200, `${pageTitle('GROUP FINDER', 'My groups.', 'Manage your listings and registrations.')}${groupExpiryNotice}<h2>Your listings</h2><div class="profile-list">${ownedCards || notice('No group listings.')}</div><h2>Your registrations</h2><div class="details-grid">${cards || notice('No group registrations.')}</div>`, session);
       }
       const groupMatch = p.match(/^\/groups\/([a-f0-9-]+)$/);
       if (req.method === 'GET' && groupMatch) {
-        const g = db.prepare('SELECT groups.*, users.username FROM groups JOIN users ON users.id=groups.owner_id WHERE groups.id=?').get(groupMatch[1]);
+        const g = db.prepare('SELECT groups.*, users.username FROM groups JOIN users ON users.id=groups.owner_id WHERE groups.id=? AND groups.starts_at>?').get(groupMatch[1], groupCutoff());
         if (!g) return send(res, 404, notice('Group not found.'), session);
         const registrations = db.prepare('SELECT r.*, u.username FROM group_registrations r JOIN users u ON u.id=r.user_id WHERE r.group_id=? ORDER BY r.sequence').all(g.id);
         const index = registrations.findIndex(r => r.user_id === session?.id), isOwner = session && session.id === g.owner_id;
-        const roster = isOwner ? `<h2>Registrations</h2>${registrations.map((r, i) => `<p>${esc(r.username)} · ${esc(r.role)} · ${i < g.capacity ? 'Registered' : `Waitlist ${i + 1 - g.capacity}`}</p>`).join('') || notice('No registrations yet.')}<form method="post" action="/groups/${g.id}/status">${csrf(session)}<button class="button secondary" name="open" value="${g.is_open ? '0' : '1'}">${g.is_open ? 'Close registration' : 'Reopen registration'}</button></form><form method="post" action="/groups/${g.id}/delete">${csrf(session)}<label class="check"><input type="checkbox" name="confirm" value="1" required> Permanently delete this group and its registrations</label><button class="button secondary">Delete group</button></form>` : '';
+        const roster = isOwner ? `<h2>Registrations</h2>${registrations.map((r, i) => `<p>${esc(r.username)} · ${esc(r.role)} · ${i < g.capacity ? 'Registered' : `Waitlist ${i + 1 - g.capacity}`}${r.user_id !== session.id ? ` · <a class="button secondary" href="/messages/compose?group=${g.id}&amp;candidate=${r.sequence}">Message ${esc(r.username)}</a>` : ''}</p>`).join('') || notice('No registrations yet.')}<form method="post" action="/groups/${g.id}/status">${csrf(session)}<button class="button secondary" name="open" value="${g.is_open ? '0' : '1'}">${g.is_open ? 'Close registration' : 'Reopen registration'}</button></form><form method="post" action="/groups/${g.id}/delete">${csrf(session)}<label class="check"><input type="checkbox" name="confirm" value="1" required> Permanently delete this group and its registrations</label><button class="button secondary">Delete group</button></form>` : '';
         const signup = session && g.is_open && g.starts_at > new Date().toISOString() ? `<form method="post" action="/groups/${g.id}/register" class="panel form-grid">${csrf(session)}${select('role', 'Role', eventRoles, index >= 0 ? registrations[index].role : 'Flexible')}<button class="button">${index >= 0 ? 'Update role' : 'Join group'}</button></form>` : '';
-        return send(res, 200, `${pageTitle('GROUP FINDER', g.title, `${g.platform} · ${g.region} · ${stamp(g.starts_at)}`)}<div class="panel"><p>Organized by ${esc(g.username)}</p><p class="preserve">${esc(g.description)}</p><p>${g.is_open ? 'Open' : 'Closed'} · Capacity: ${g.capacity} · Registrations: ${registrations.length}</p>${index >= 0 ? `<p>${index < g.capacity ? 'Registered' : `Waitlisted · position ${index + 1 - g.capacity}`}</p><a href="/groups/mine">Manage registration</a>` : ''}</div>${signup}${roster}`, session);
+        return send(res, 200, `${pageTitle('GROUP FINDER', g.title, `${g.platform} · ${g.region} · ${stamp(g.starts_at)}`)}${groupExpiryNotice}<div class="panel"><p>Organized by ${esc(g.username)}</p><p class="preserve">${esc(g.description)}</p><p>${g.is_open ? 'Open' : 'Closed'} · Capacity: ${g.capacity} · Registrations: ${registrations.length}</p>${index >= 0 ? `<p>${index < g.capacity ? 'Registered' : `Waitlisted · position ${index + 1 - g.capacity}`}</p><a href="/groups/mine">Manage registration</a>` : ''}${session && !isOwner ? `<div class="actions"><a class="button secondary" href="/messages/compose?group=${g.id}">Message group leader</a></div>` : ''}</div>${signup}${roster}`, session);
       }
       if (req.method === 'GET' && p === '/events/new' && session) {
         const guilds = db.prepare('SELECT id, name FROM guilds WHERE owner_id=? ORDER BY name').all(session.id);
@@ -935,7 +952,7 @@ function createApp(db, config = {}) {
         const like = '%' + q.replace(/[\\%_]/g, '\\$&') + '%';
         const entries = db.prepare(`SELECT * FROM discord_communities WHERE is_public=1 AND name LIKE ? ESCAPE '\\'
           AND (?='' OR platform=? OR platform='Any') AND (?='' OR region=? OR region='Any')
-          ORDER BY name COLLATE NOCASE LIMIT 100`).all(like, platform, platform, region, region);
+          ORDER BY featured DESC, name COLLATE NOCASE LIMIT 100`).all(like, platform, platform, region, region);
         return send(res, 200, `${pageTitle('COMMUNITY DIRECTORY', 'Find a Discord community.', 'Browse independently operated, unverified community submissions.')}<form class="filters panel" method="get">${field('q', 'Community name', q)}${select('platform', 'Platform', guildPlatforms, platform, true)}${select('region', 'Region', ['North America', 'Europe'], region, true)}<button class="button">Search</button></form><p class="muted">Showing up to 100 public listings. Use your judgment when joining external communities.</p><div class="profile-list">${communityCards(entries, false) || notice('No communities found.')}</div><div class="actions">${session ? '<a class="button" href="/communities/new">Add community</a><a class="button secondary" href="/communities/mine">My communities</a>' : '<a class="button" href="/register">Create an account to add a community</a>'}</div>`, session);
       }
       if (req.method === 'GET' && (p === '/communities/new' || p === '/communities/mine')) {
@@ -993,6 +1010,15 @@ function createApp(db, config = {}) {
           ORDER BY u.username LIMIT 100`).all(`%${q}%`, session.id, session.csrf, Date.now());
         return send(res, 200, adminView(users, session, q), session);
       }
+      if (req.method === 'GET' && p === '/admin/featured') {
+        if (!session?.can_manage_users) return send(res, 404, notice('Page not found.'), session);
+        const q = (url.searchParams.get('q') || '').trim().slice(0, 120);
+        const like = '%' + q.replace(/[\\%_]/g, '\\$&') + '%';
+        const guilds = db.prepare("SELECT id,name,featured,is_public,'guild' AS type FROM guilds WHERE name LIKE ? ESCAPE '\\' ORDER BY name LIMIT 100").all(like);
+        const events = db.prepare("SELECT e.id,e.name,e.featured,g.is_public,'event' AS type FROM guild_events e JOIN guilds g ON g.id=e.guild_id WHERE e.name LIKE ? ESCAPE '\\' ORDER BY e.name LIMIT 100").all(like);
+        const discords = db.prepare("SELECT id,name,featured,is_public,'discord' AS type FROM discord_communities WHERE name LIKE ? ESCAPE '\\' ORDER BY name LIMIT 100").all(like);
+        return send(res, 200, featuredAdminView([...guilds, ...events, ...discords], session, q), session);
+      }
       if (req.method === 'GET' && p === '/moderation') {
         if (!session?.is_moderator) return send(res, 404, notice('Page not found.'), session);
         const reports = db.prepare(`SELECT r.*, sender.username AS sender, reporter.username AS reporter FROM message_reports r
@@ -1028,7 +1054,17 @@ function createApp(db, config = {}) {
       }
       if (req.method === 'GET' && p === '/messages/compose') {
         if (!session) return send(res, 401, `${notice('Please sign in to send a message.')}<p><a href="/login">Sign in</a></p>`, session);
-        const characterId = url.searchParams.get('character') || '', guildId = url.searchParams.get('guild') || '';
+        const characterId = url.searchParams.get('character') || '', guildId = url.searchParams.get('guild') || '', groupId = url.searchParams.get('group') || '';
+        if (groupId) {
+          if (characterId || guildId) return send(res, 404, notice('Group recipient not found.'), session);
+          const candidate = url.searchParams.get('candidate');
+          if (candidate !== null && !/^[1-9]\d{0,14}$/.test(candidate)) return send(res, 404, notice('Group recipient not found.'), session);
+          const target = candidate === null
+            ? db.prepare('SELECT g.title, u.username FROM groups g JOIN users u ON u.id=g.owner_id WHERE g.id=? AND g.owner_id!=? AND g.starts_at>?').get(groupId, session.id, groupCutoff())
+            : db.prepare('SELECT g.title, u.username FROM groups g JOIN group_registrations r ON r.group_id=g.id JOIN users u ON u.id=r.user_id WHERE g.id=? AND g.owner_id=? AND r.sequence=? AND u.id!=? AND g.starts_at>?').get(groupId, session.id, Number(candidate), session.id, groupCutoff());
+          if (!target) return send(res, 404, notice('Group recipient not found.'), session);
+          return send(res, 200, `${pageTitle('PRIVATE MESSAGES', 'Send a message.', `Message ${target.username} about ${target.title}.`)}<form method="post" action="/messages/send" class="panel form-grid">${csrf(session)}<input type="hidden" name="recipient" value="${esc(target.username)}">${field('body', 'Message', '', { textarea: true, required: true, max: 2000 })}<p>Messages are not end-to-end encrypted. The recipient can report this message to moderators.</p><button class="button">Send message</button></form>`, session);
+        }
         if (!!characterId === !!guildId) return send(res, 404, notice('Public profile not found.'), session);
         const table = characterId ? 'characters' : 'guilds', id = characterId || guildId;
         const target = db.prepare(`SELECT id, name FROM ${table} WHERE id=? AND is_public=1 AND owner_id!=?`).get(id, session.id);
@@ -1094,7 +1130,7 @@ function createApp(db, config = {}) {
         if (req.headers.origin && req.headers.origin !== expectedOrigin && req.headers.origin !== `https://${req.headers.host}` && req.headers.origin !== `http://${req.headers.host}`) return send(res, 403, notice('Invalid request origin.'), session);
         if (req.headers['content-type']?.split(';')[0] !== 'application/x-www-form-urlencoded') return send(res, 415, notice('Unsupported request.'), session);
         const data = await readBody(req);
-        if (['/register', '/login', '/recover', '/account/recovery', '/admin/access'].includes(p) || p.startsWith('/moderation/holds/') || p.startsWith('/account/two-factor/')) {
+        if (['/register', '/login', '/recover', '/account/recovery', '/admin/access', '/admin/featured'].includes(p) || p.startsWith('/moderation/holds/') || p.startsWith('/account/two-factor/')) {
           const key = req.socket.remoteAddress || 'unknown', now = Date.now();
           const recent = (attempts.get(key) || []).filter(t => t > now - 15 * 60 * 1000);
           if (recent.length >= 20) return send(res, 429, notice('Too many attempts. Try again later.'), session);
@@ -1241,6 +1277,20 @@ function createApp(db, config = {}) {
           if (!result.changes) return send(res, 403, notice('You cannot make this change.'), session);
           return send(res, 200, `${notice('Permissions updated.')}<p><a href="/admin">Return to administration</a></p>`, session);
         }
+        if (p === '/admin/featured') {
+          if (!session.can_manage_users) return send(res, 404, notice('Page not found.'), session);
+          const type = choice(data, 'type', ['guild', 'event', 'discord']), id = requireText(data, 'id', 64);
+          const featured = Number(choice(data, 'featured', ['0', '1']));
+          const actor = db.prepare('SELECT password_hash FROM users WHERE id=?').get(session.id);
+          if (!actor || !verifyPassword(passwordInput(data), actor.password_hash)) return send(res, 400, notice('Invalid password.'), session);
+          const result = db.prepare(`UPDATE ${featuredTables[type]} SET featured=?,featured_by=?,featured_at=? WHERE id=?
+            AND EXISTS (SELECT 1 FROM staff_access a JOIN users u ON u.id=a.user_id JOIN sessions x ON x.user_id=a.user_id
+              WHERE a.user_id=? AND u.password_hash=? AND x.csrf=? AND x.expires>?
+              AND (a.rank='owner' OR (a.rank='administrator' AND a.manage_users=1)))`)
+            .run(featured, session.id, new Date().toISOString(), id, session.id, actor.password_hash, session.csrf, Date.now());
+          if (!result.changes) return send(res, 404, notice('Listing not found or action unavailable.'), session);
+          return redirect(res, '/admin/featured');
+        }
         if (p === '/account/recovery') {
           const password = passwordInput(data);
           const user = db.prepare('SELECT id,password_hash FROM users WHERE id=?').get(session.id);
@@ -1379,10 +1429,10 @@ function createApp(db, config = {}) {
                 SELECT id, ?, ?, ? FROM groups WHERE id=? AND is_open=1 AND starts_at>?
                 ON CONFLICT(group_id, user_id) DO UPDATE SET role=excluded.role`).run(session.id, choice(data, 'role', eventRoles), new Date().toISOString(), id, new Date().toISOString());
             } else if (action === 'cancel') {
-              result = db.prepare('DELETE FROM group_registrations WHERE group_id=? AND user_id=?').run(id, session.id);
+              result = db.prepare('DELETE FROM group_registrations WHERE group_id=? AND user_id=? AND group_id IN (SELECT id FROM groups WHERE starts_at>?)').run(id, session.id, groupCutoff());
             } else if (action === 'status') {
               const open = choice(data, 'open', ['0', '1']);
-              result = db.prepare('UPDATE groups SET is_open=? WHERE id=? AND owner_id=?').run(Number(open), id, session.id);
+              result = db.prepare('UPDATE groups SET is_open=? WHERE id=? AND owner_id=? AND starts_at>?').run(Number(open), id, session.id, groupCutoff());
             } else {
               if (data.get('confirm') !== '1') throw new Error('Invalid group deletion confirmation.');
               result = db.prepare('DELETE FROM groups WHERE id=? AND owner_id=?').run(id, session.id);
@@ -1587,6 +1637,10 @@ if (require.main === module) {
   const filename = process.env.ARMORY_DB || path.join(__dirname, 'data', 'armory.sqlite');
   fs.mkdirSync(path.dirname(path.resolve(filename)), { recursive: true });
   const db = openDatabase(filename);
+  cleanupGroups(db);
+  setInterval(() => {
+    try { cleanupGroups(db); } catch (error) { console.error('Group cleanup failed:', error); }
+  }, 60000).unref();
   const app = createApp(db, { secureCookies: process.env.SECURE_COOKIES === '1', publicOrigin: process.env.PUBLIC_ORIGIN });
   const host = process.env.HOST || '127.0.0.1', port = Number(process.env.PORT || 3000);
   http.createServer(app).listen(port, host, () => console.log(`Tamriel Armory listening on http://${host}:${port}`));
