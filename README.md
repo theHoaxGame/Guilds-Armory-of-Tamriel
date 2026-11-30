@@ -56,10 +56,11 @@ the site does not validate it. Entries follow the character's public/private
 setting, and the displayed update time is the website entry time, not an
 in-game completion time. There is no achievement catalog or importer.
 
-Guild advertisements, a Discord directory, guild house instructions,
-messaging, crafting, collections, advanced comparison and leaderboards remain incomplete.
-The basic comparison page displays two accessible character snapshots and
-per-bar set counts. It does not calculate buffed or effective game stats.
+Guild advertisements, a standalone Discord directory, guild house instructions,
+crafting, collections, advanced comparison and leaderboards remain incomplete.
+From another player's public character profile, a signed-in user can compare it
+with one of their own characters, including a private one. The basic comparison
+shows snapshots and per-bar set counts; it does not calculate effective stats.
 Guild listings support private applications: signed-in users can submit or
 withdraw a pending application, and listing owners can accept or decline it.
 Decisions do not change in-game membership. Officer roles, notifications and
@@ -68,6 +69,16 @@ Guild owners can create, edit and delete events, and signed-in users can registe
 with a role or cancel. Capacity-based waitlist positions update automatically;
 no notifications are sent. Times are entered and displayed in UTC. Event
 officer management and role-specific capacity limits are not included.
+The group finder supports player-created public listings, platform and region
+filters, role selection and capacity waitlists. Group owners can close or
+delete listings; notifications and role-specific limits are not included.
+Signed-in users can send private website messages by website username, reply,
+mark messages read, delete received messages and block senders. The navigation
+count is unread messages and updates on page loads. Messages are stored on the
+server, not end-to-end encrypted; there is no sent-message view or reporting
+workflow. A fixed per-account hourly send-attempt limit is not comprehensive
+spam protection. Deleting an account removes messages sent and received,
+including copies in recipients' inboxes.
 A proposed PC/Mac add-on would
 export on demand (potentially by QR code or copy/paste) and require user review
 before publication; feasibility and rights have not been established.

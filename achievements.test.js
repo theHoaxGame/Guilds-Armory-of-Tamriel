@@ -67,18 +67,23 @@ async function exerciseAchievements(request, region) {
   assert.equal((await post(`${profile}/equipment/delete`, { csrf: token, slot: 'Front main hand' }, owner.cookie)).status, 303);
   assert.equal((await post(`${profile}/equipment`, { csrf: token, slot: 'Front off hand', name: 'Shield' }, owner.cookie)).status, 303);
   const characterId = profile.split('/').pop();
-  const comparisonPath = `/compare?left=${characterId}&right=${characterId}`;
-  assert.equal((await get(comparisonPath)).status, 404);
+  const otherCharacter = { ...character, csrf: otherToken, name: 'Other hero', account_name: '@other', is_public: '1' };
+  const otherProfile = (await post('/characters/new', otherCharacter, other.cookie)).location;
+  const otherId = otherProfile.split('/').pop();
+  const comparisonPath = `/compare?character=${otherId}&own=${characterId}`;
+  assert.equal((await get(comparisonPath)).status, 401);
   assert.equal((await get(comparisonPath, other.cookie)).status, 404);
-  assert.doesNotMatch((await get('/compare', other.cookie)).text, /Test character/);
+  assert.match((await get(otherProfile, owner.cookie)).text, /Compare with my character/);
+  assert.doesNotMatch((await get(otherProfile, other.cookie)).text, /Compare with my character/);
+  assert.match((await get(`/compare?character=${otherId}`, owner.cookie)).text, /Your character/);
+  assert.equal((await get(`/compare?character=${otherId}&own=${otherId}`, owner.cookie)).status, 404);
   const ownComparison = await get(comparisonPath, owner.cookie);
   assert.equal(ownComparison.status, 200);
   assert.match(ownComparison.text, /Alpha: 1/);
+  assert.match(ownComparison.text, /Other hero/);
   assert.match(ownComparison.text, /No set effects or buffs are calculated/);
-  assert.equal((await post(`${profile}/edit`, { ...character, is_public: '1' }, owner.cookie)).status, 303);
-  assert.equal((await get(comparisonPath)).status, 200);
-  assert.equal((await post(`${profile}/edit`, character, owner.cookie)).status, 303);
-  assert.equal((await get(comparisonPath)).status, 404);
+  assert.equal((await post(`${otherProfile}/edit`, { ...otherCharacter, is_public: '0' }, other.cookie)).status, 303);
+  assert.equal((await get(comparisonPath, owner.cookie)).status, 404);
 }
 
 async function exerciseRecruitment(request) {
@@ -147,6 +152,27 @@ async function exerciseRecruitment(request) {
   assert.equal((await post(`${event.location}/register`, { csrf: applicant.csrf, role: 'Tank' }, applicant.cookie)).status, 404);
   assert.equal((await post(`${event.location}/cancel`, { csrf: outsider.csrf }, outsider.cookie)).status, 303);
   assert.equal((await post(`${event.location}/delete`, { csrf: owner.csrf, confirm: '1' }, owner.cookie)).status, 303);
+  const groupData = { csrf: owner.csrf, title: '<Trial group>', platform: 'PC/Mac', region: 'North America', starts_at: startsAt, capacity: '1' };
+  assert.equal((await post('/groups/new', { ...groupData, capacity: '0' }, owner.cookie)).status, 400);
+  const group = await post('/groups/new', groupData, owner.cookie);
+  assert.equal(group.status, 303);
+  assert.match((await get('/groups?platform=PC%2FMac&region=North+America')).text, /&lt;Trial group&gt;/);
+  assert.doesNotMatch((await get('/groups?region=Europe')).text, /Trial group/);
+  assert.equal((await post(`${group.location}/register`, { csrf: applicant.csrf, role: 'Tank' }, applicant.cookie)).status, 303);
+  assert.equal((await post(`${group.location}/register`, { csrf: outsider.csrf, role: 'Healer' }, outsider.cookie)).status, 303);
+  assert.match((await get('/groups/mine', outsider.cookie)).text, /Waitlisted · position 1/);
+  assert.doesNotMatch((await get(group.location)).text, /applicant · Tank/);
+  assert.match((await get(group.location, owner.cookie)).text, /applicant · Tank · Registered/);
+  assert.equal((await post(`${group.location}/status`, { csrf: outsider.csrf, open: '0' }, outsider.cookie)).status, 404);
+  assert.equal((await post(`${group.location}/status`, { csrf: owner.csrf, open: '0' }, owner.cookie)).status, 303);
+  assert.doesNotMatch((await get('/groups')).text, /Trial group/);
+  assert.equal((await post(`${group.location}/register`, { csrf: outsider.csrf, role: 'Healer' }, outsider.cookie)).status, 404);
+  assert.equal((await post(`${group.location}/cancel`, { csrf: applicant.csrf }, applicant.cookie)).status, 303);
+  assert.match((await get('/groups/mine', outsider.cookie)).text, /Registered/);
+  assert.equal((await post(`${group.location}/status`, { csrf: owner.csrf, open: '1' }, owner.cookie)).status, 303);
+  assert.equal((await post(`${group.location}/delete`, { csrf: outsider.csrf, confirm: '1' }, outsider.cookie)).status, 404);
+  assert.equal((await post(`${group.location}/delete`, { csrf: owner.csrf, confirm: '1' }, owner.cookie)).status, 303);
+  assert.equal((await get(group.location)).status, 404);
   assert.equal((await post(`${guild.location}/edit`, { ...guildData, recruitment: 'Closed' }, owner.cookie)).status, 303);
   assert.equal((await post('/applications', { ...data, csrf: outsider.csrf }, outsider.cookie)).status, 400);
   assert.equal((await post('/account/delete', { csrf: 'bad', confirmation: 'DELETE' }, applicant.cookie)).status, 403);
@@ -159,6 +185,54 @@ async function exerciseRecruitment(request) {
   assert.equal((await get('/dashboard', outsider.cookie)).status, 200);
 }
 
+async function exerciseMessages(request) {
+  async function get(url, cookie = '') {
+    const r = await request(url, { headers: { cookie } });
+    return { status: r.status, text: await r.text() };
+  }
+  async function post(url, data, cookie = '') {
+    const r = await request(url, { method: 'POST', headers: { cookie, 'content-type': 'application/x-www-form-urlencoded' }, body: new URLSearchParams(data), redirect: 'manual' });
+    return { status: r.status, cookie: r.headers.get('set-cookie')?.split(';')[0] };
+  }
+  const signedOut = await get('/');
+  assert.doesNotMatch(signedOut.text, /href="\/messages"/);
+  assert.equal((await get('/messages')).status, 401);
+  const sender = await post('/register', { username: 'mail_sender', password: 'a secure password' });
+  const recipient = await post('/register', { username: 'mail_recipient', password: 'a secure password' });
+  const stranger = await post('/register', { username: 'mail_stranger', password: 'a secure password' });
+  const token = async user => (await get('/dashboard', user.cookie)).text.match(/name="csrf" value="([^"]+)"/)[1];
+  const a = await token(sender), b = await token(recipient), c = await token(stranger);
+  assert.match((await get('/', recipient.cookie)).text, /0 unread messages/);
+  assert.equal((await post('/messages/send', { csrf: 'bad', recipient: 'mail_recipient', body: 'ignored' }, sender.cookie)).status, 403);
+  assert.equal((await post('/messages/send', { csrf: a, recipient: 'mail_recipient', body: 'x'.repeat(2001) }, sender.cookie)).status, 400);
+  assert.equal((await post('/messages/send', { csrf: a, recipient: 'mail_recipient', body: '<script>hello</script>' }, sender.cookie)).status, 303);
+  assert.match((await get('/', recipient.cookie)).text, /1 unread messages/);
+  assert.match((await get('/', stranger.cookie)).text, /0 unread messages/);
+  const inbox = (await get('/messages', recipient.cookie)).text;
+  assert.match(inbox, /&lt;script&gt;hello&lt;\/script&gt;/);
+  assert.doesNotMatch((await get('/messages', stranger.cookie)).text, /hello/);
+  const message = inbox.match(/action="(\/messages\/[a-f0-9-]+)\/read"/)[1];
+  assert.equal((await post(`${message}/read`, { csrf: c }, stranger.cookie)).status, 404);
+  assert.equal((await post(`${message}/delete`, { csrf: c }, stranger.cookie)).status, 404);
+  assert.equal((await post(`${message}/block`, { csrf: c }, stranger.cookie)).status, 404);
+  assert.equal((await post(`${message}/read`, { csrf: b }, recipient.cookie)).status, 303);
+  assert.match((await get('/', recipient.cookie)).text, /0 unread messages/);
+  assert.equal((await post(`${message}/block`, { csrf: b }, recipient.cookie)).status, 303);
+  assert.equal((await post('/messages/send', { csrf: a, recipient: 'mail_recipient', body: 'blocked' }, sender.cookie)).status, 400);
+  const blockedId = (await get('/messages', recipient.cookie)).text.match(/name="user_id" value="([^"]+)"/)[1];
+  assert.equal((await post('/messages/unblock', { csrf: b, user_id: blockedId }, recipient.cookie)).status, 303);
+  assert.equal((await post(`${message}/delete`, { csrf: b }, recipient.cookie)).status, 303);
+  assert.doesNotMatch((await get('/messages', recipient.cookie)).text, /hello/);
+  assert.equal((await get('/messages?page=invalid', recipient.cookie)).status, 400);
+  assert.equal((await post('/messages/send', { csrf: b, recipient: 'mail_sender', body: 'reply' }, recipient.cookie)).status, 303);
+  assert.match((await get('/messages', sender.cookie)).text, /reply/);
+  for (let i = 0; i < 18; i++) assert.equal((await post('/messages/send', { csrf: a, recipient: 'mail_recipient', body: `message ${i}` }, sender.cookie)).status, 303);
+  assert.equal((await post('/messages/send', { csrf: a, recipient: 'mail_recipient', body: 'over limit' }, sender.cookie)).status, 429);
+  assert.equal((await post('/account/delete', { csrf: a, confirmation: 'DELETE' }, sender.cookie)).status, 303);
+  assert.doesNotMatch((await get('/messages', recipient.cookie)).text, /mail_sender|message 0|hello/);
+  assert.match((await get('/', recipient.cookie)).text, /0 unread messages/);
+}
+
 test('local achievement and recruitment workflows enforce privacy and ownership', async t => {
   const db = openDatabase(':memory:');
   const server = http.createServer(createApp(db));
@@ -168,6 +242,7 @@ test('local achievement and recruitment workflows enforce privacy and ownership'
   const request = (path, options) => fetch(origin + path, options);
   await exerciseAchievements(request, 'NA');
   await exerciseRecruitment(request);
+  await exerciseMessages(request);
 });
 
 test('Pages Worker achievement and recruitment workflows enforce privacy and ownership', async t => {
@@ -177,6 +252,8 @@ test('Pages Worker achievement and recruitment workflows enforce privacy and own
   db.exec(fs.readFileSync(path.join(__dirname, 'migrations', '0003_guild_applications.sql'), 'utf8'));
   db.exec(fs.readFileSync(path.join(__dirname, 'migrations', '0004_auth_throttle.sql'), 'utf8'));
   db.exec(fs.readFileSync(path.join(__dirname, 'migrations', '0005_guild_events.sql'), 'utf8'));
+  db.exec(fs.readFileSync(path.join(__dirname, 'migrations', '0006_group_finder.sql'), 'utf8'));
+  db.exec(fs.readFileSync(path.join(__dirname, 'migrations', '0007_private_messages.sql'), 'utf8'));
   t.after(() => db.close());
   const env = {
     DB: {
@@ -209,6 +286,7 @@ test('Pages Worker achievement and recruitment workflows enforce privacy and own
   const request = (url, options) => worker.fetch(new Request(`https://example.test${url}`, options), env);
   await exerciseAchievements(request, 'North America');
   await exerciseRecruitment(request);
+  await exerciseMessages(request);
 
   const registration = await request('/register', { method: 'POST', headers: { 'content-type': 'application/x-www-form-urlencoded' }, body: new URLSearchParams({ username: 'guildowner', password: 'a secure password' }) });
   const cookie = registration.headers.get('set-cookie').split(';')[0];

@@ -69,13 +69,15 @@ patch notes before balancing, set, skill or update-sensitive data is published.
 - Officer recruitment dashboards and notifications.
 - Event officer management, notifications and role-specific limits
   (guild-owned events, registration and capacity waitlists exist).
-- Group finder, waitlists and role selection.
+- Advanced group-finder controls and role-specific limits (public listings,
+  role selection and capacity waitlists exist).
 - Guild rankings and leaderboards.
 - Guild management roles and officer permissions.
 - Advanced character/build comparison and achievement/collection catalogs.
   Basic side-by-side character comparison and an unverified manual achievement
   showcase are available.
-- Discussion boards, notifications, follows and bookmarks.
+- Discussion boards, push notifications, follows and bookmarks (a basic
+  private inbox and page-load unread count exist).
 - Image uploads, moderation records and account recovery.
 - Any official or unofficial live ESO synchronization.
 

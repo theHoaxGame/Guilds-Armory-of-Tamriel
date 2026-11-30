@@ -26,10 +26,19 @@ function select(name, label, values, value = '', blank = false) {
   return `<label>${esc(label)}<select name="${name}">${blank ? '<option value="">All</option>' : ''}${values.map(v => `<option value="${esc(v)}" ${v === value ? 'selected' : ''}>${esc(v)}</option>`).join('')}</select></label>`;
 }
 function csrf(session) { return `<input type="hidden" name="csrf" value="${esc(session.csrf)}">`; }
+function inboxView(messages, blocks, session, page, hasMore) {
+  const cards = messages.map(m => `<article class="panel"><h3>From ${esc(m.username)}${m.read_at ? '' : ' · Unread'}</h3><p class="muted">${esc(m.sent_at)} UTC</p><p>${esc(m.body).replaceAll('\n', '<br>')}</p><div class="actions">
+    ${m.read_at ? '' : `<form method="post" action="/messages/${m.id}/read">${csrf(session)}<button class="button secondary">Mark read</button></form>`}
+    <form method="post" action="/messages/${m.id}/delete">${csrf(session)}<button class="button secondary">Delete</button></form>
+    <form method="post" action="/messages/${m.id}/block">${csrf(session)}<button class="button secondary">Block sender</button></form></div>
+    <details><summary>Reply</summary><form method="post" action="/messages/send" class="form-grid">${csrf(session)}<input type="hidden" name="recipient" value="${esc(m.username)}">${field('body', 'Reply', '', { textarea: true, required: true, max: 2000 })}<button class="button">Send reply</button></form></details></article>`).join('');
+  const blocked = blocks.map(b => `<form method="post" action="/messages/unblock">${csrf(session)}<input type="hidden" name="user_id" value="${b.id}"><span>${esc(b.username)}</span> <button class="button secondary">Unblock</button></form>`).join('');
+  return `${pageTitle('PRIVATE MESSAGES', 'Your inbox.', 'Received messages are visible only to your account on this site; they are not end-to-end encrypted.')}<form method="post" action="/messages/send" class="panel form-grid">${csrf(session)}${field('recipient', 'Recipient website username', '', { required: true, max: 40 })}${field('body', 'Message', '', { textarea: true, required: true, max: 2000 })}<button class="button">Send message</button><p class="muted">Up to 20 send attempts per hour. There is no sent-message view. Mark messages read to clear the notification count.</p></form><h2>Received</h2>${cards || notice('No messages on this page.')}<div class="actions">${page > 0 ? `<a href="/messages?page=${page - 1}">Newer messages</a>` : ''}${hasMore ? `<a href="/messages?page=${page + 1}">Older messages</a>` : ''}</div><h2>Blocked users</h2><div class="panel">${blocked || '<p>None.</p>'}</div>`;
+}
 
 function layout(title, body, session) {
   return `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><meta name="theme-color" content="#101413"><title>${esc(title)} · Tamriel Community</title><link rel="stylesheet" href="/style.css"></head><body>
-  <header class="topbar"><a class="brand" href="/">✦ <span>TAMRIEL <b>COMMUNITY</b></span></a><nav aria-label="Main navigation"><a href="/characters">Armory</a><a href="/compare">Compare</a><a href="/guilds">Guilds</a><a href="/events">Events</a>${session ? '<a href="/applications">Applications</a><a href="/recruitment">Recruitment</a><a href="/dashboard">My account</a>' : '<a href="/login">Sign in</a><a class="nav-button" href="/register">Join</a>'}</nav></header>
+  <header class="topbar"><a class="brand" href="/">✦ <span>TAMRIEL <b>COMMUNITY</b></span></a><nav aria-label="Main navigation"><a href="/characters">Armory</a><a href="/guilds">Guilds</a><a href="/events">Events</a><a href="/groups">Groups</a>${session ? `<a href="/messages">Messages <span aria-label="${session.unread} unread messages">(${session.unread})</span></a><a href="/applications">Applications</a><a href="/recruitment">Recruitment</a><a href="/dashboard">My account</a>` : '<a href="/login">Sign in</a><a class="nav-button" href="/register">Join</a>'}</nav></header>
   <main>${body}</main><footer><span>✦ TAMRIEL COMMUNITY</span><p>An independent community project. Not affiliated with or endorsed by ZeniMax Online Studios or Bethesda. Profiles and guild listings are user-submitted.</p><p><a href="/guidelines">Community guidelines</a> · <a href="/art-credits">Art credits</a>${session ? ' · <a href="/account">Account settings</a> · <a href="/account/delete">Delete account</a>' : ''}</p></footer></body></html>`;
 }
 
@@ -117,7 +126,8 @@ async function sessionFor(request, env) {
   const token = match.slice('tamriel_session='.length);
   if (!/^[a-f0-9]{64}$/.test(token)) return null;
   const tokenHash = await sha256(token);
-  return env.DB.prepare(`SELECT users.id, users.username, users.discord, sessions.csrf
+  return env.DB.prepare(`SELECT users.id, users.username, users.discord, sessions.csrf,
+    (SELECT COUNT(*) FROM private_messages WHERE recipient_id = users.id AND read_at IS NULL) AS unread
     FROM sessions JOIN users ON users.id = sessions.user_id
     WHERE sessions.token_hash = ? AND sessions.expires > ?`).bind(tokenHash, Date.now()).first();
 }
@@ -238,6 +248,15 @@ export default {
         const register = path === '/register';
         return response(register ? 'Join Tamriel Community' : 'Sign in', `${pageTitle(register ? 'YOUR ACCOUNT' : 'WELCOME BACK', register ? 'Begin your story.' : 'Sign in.', register ? 'Create a community account.' : 'Manage your characters and guild listings.')}<form method="post" class="panel auth-form" action="${path}">${field('username', 'Username', '', { required: true, max: 40 })}${field('password', 'Password', '', { type: 'password', required: true, max: 128 })}${register ? '<p class="muted">Use at least 12 characters. Do not reuse an ESO password.</p>' : ''}<button class="button">${register ? 'Create account' : 'Sign in'}</button></form>`, session);
       }
+      if (method === 'GET' && path === '/messages') {
+        if (!session) return errorResponse(401, 'Please sign in first.', session);
+        const pageValue = url.searchParams.get('page') || '0';
+        if (!/^\d{1,6}$/.test(pageValue)) return errorResponse(400, 'Invalid page.', session);
+        const page = Number(pageValue);
+        const messages = (await env.DB.prepare('SELECT m.*, u.username FROM private_messages m JOIN users u ON u.id=m.sender_id WHERE m.recipient_id=? ORDER BY m.sent_at DESC, m.id DESC LIMIT 101 OFFSET ?').bind(session.id, page * 100).all()).results;
+        const blocks = (await env.DB.prepare('SELECT u.id, u.username FROM message_blocks b JOIN users u ON u.id=b.blocked_id WHERE b.blocker_id=? ORDER BY u.username').bind(session.id).all()).results;
+        return response('Messages', inboxView(messages.slice(0, 100), blocks, session, page, messages.length > 100), session);
+      }
       if (method === 'GET' && path === '/dashboard' && session) {
         const characters = await env.DB.prepare('SELECT * FROM characters WHERE owner_id = ? ORDER BY name').bind(session.id).all();
         const guilds = await env.DB.prepare('SELECT * FROM guilds WHERE owner_id = ? ORDER BY name').bind(session.id).all();
@@ -255,7 +274,7 @@ export default {
         return response('My applications', `${pageTitle('TAMRIEL GUILDS', 'My applications.', 'Apply to a public guild and check your application status.')}<div class="details-grid">${cards || notice('No applications yet.')}</div><h2>Apply to a guild</h2>${form}`, session);
       }
       if (method === 'GET' && path === '/account/delete' && session) {
-        return response('Delete account', `${pageTitle('ACCOUNT', 'Delete your account?', 'This cannot be undone.')}<div class="panel"><p>This permanently deletes your account, sessions, characters, builds, equipment, achievements, guild listings, events and registrations, and applications. Applications and registrations submitted to your guild listings and events will also be deleted.</p><form method="post" action="/account/delete" class="form-grid">${csrf(session)}${field('confirmation', 'Type DELETE to confirm', '', { required: true })}<div class="actions"><button class="button">Permanently delete account</button><a class="button secondary" href="/dashboard">Cancel</a></div></form></div>`, session);
+        return response('Delete account', `${pageTitle('ACCOUNT', 'Delete your account?', 'This cannot be undone.')}<div class="panel"><p>This permanently deletes your account, sessions, characters, builds, equipment, achievements, guild listings, groups, events, registrations and applications. Applications and registrations submitted to your guilds, groups and events will also be deleted. Messages you sent or received will be deleted, including from other users' inboxes.</p><form method="post" action="/account/delete" class="form-grid">${csrf(session)}${field('confirmation', 'Type DELETE to confirm', '', { required: true })}<div class="actions"><button class="button">Permanently delete account</button><a class="button secondary" href="/dashboard">Cancel</a></div></form></div>`, session);
       }
       if (method === 'GET' && path === '/account' && session) return response('Account settings', `${pageTitle('ACCOUNT', 'Account settings.', 'Choose what you share on your character profiles.')}<form class="panel form-grid" method="post" action="/account">${csrf(session)}${field('discord', 'Public Discord name (optional)', session.discord)}<p class="muted full">Displayed on all your public character profiles. Leave blank to hide it. Private profiles remain private.</p><button class="button">Save settings</button></form>`, session);
       if (method === 'GET' && path === '/recruitment' && session) {
@@ -270,6 +289,35 @@ export default {
           WHERE (g.is_public=1 OR g.owner_id=?) AND e.starts_at>? ORDER BY e.starts_at LIMIT 100`).bind(session?.id || '', new Date().toISOString()).all();
         const cards = events.results.map(e => `<a class="profile-card" href="/events/${e.id}"><div><h3>${esc(e.name)}</h3><p>${esc(e.guild_name)} · ${stamp(e.starts_at)} UTC · ${e.capacity} places</p></div><b>↗</b></a>`).join('');
         return response('Events', `${pageTitle('TAMRIEL GUILDS', 'Upcoming events.', 'Community-hosted events and waitlists. Times are UTC.')}<div class="actions">${session ? '<a class="button" href="/events/new">Create event</a><a class="button secondary" href="/events/mine">My registrations</a>' : '<a class="button" href="/login">Sign in to register</a>'}</div><div class="profile-list">${cards || notice('No upcoming events.')}</div>`, session);
+      }
+      if (method === 'GET' && path === '/groups') {
+        const platform = url.searchParams.get('platform') || '', region = url.searchParams.get('region') || '';
+        const groups = await env.DB.prepare(`SELECT * FROM groups WHERE is_open=1 AND starts_at>?
+          AND (?='' OR platform=?) AND (?='' OR region=?) ORDER BY starts_at LIMIT 100`).bind(new Date().toISOString(), platform, platform, region, region).all();
+        const cards = groups.results.map(g => `<a class="profile-card" href="/groups/${g.id}"><div><h3>${esc(g.title)}</h3><p>${esc(g.platform)} · ${esc(g.region)} · ${stamp(g.starts_at)} UTC · ${g.capacity} places</p></div><b>↗</b></a>`).join('');
+        return response('Group finder', `${pageTitle('TAMRIEL COMMUNITY', 'Find a group.', 'Discover player-created groups. Times are UTC.')}<form method="get" class="filters panel">${select('platform', 'Platform', platforms, platform, true)}${select('region', 'Region', regions, region, true)}<button class="button">Search</button></form><div class="actions">${session ? '<a class="button" href="/groups/new">Create group</a><a class="button secondary" href="/groups/mine">My groups</a>' : '<a class="button" href="/login">Sign in to join</a>'}</div><div class="profile-list">${cards || notice('No upcoming groups match this search.')}</div>`, session);
+      }
+      if (method === 'GET' && path === '/groups/new' && session) {
+        return response('Create group', `${pageTitle('GROUP FINDER', 'Create a group.', 'Listings are public and player-submitted. Times are UTC.')}<form class="panel form-grid" method="post" action="/groups/new">${csrf(session)}${field('title', 'Group title', '', { required: true })}${field('description', 'Description', '', { textarea: true, max: 2000 })}${select('platform', 'Platform', platforms)}${select('region', 'Region', regions)}${field('starts_at', 'Start time (UTC)', '', { type: 'datetime-local', required: true })}${field('capacity', 'Capacity (1–100)', '4', { type: 'number', required: true })}<p class="muted full">Only the owner can see the full roster; players can see their own registration. Overflow registrations are waitlisted in order. No notifications are sent.</p><button class="button">Create group</button></form>`, session);
+      }
+      if (method === 'GET' && path === '/groups/mine' && session) {
+        const owned = await env.DB.prepare('SELECT * FROM groups WHERE owner_id=? ORDER BY starts_at DESC').bind(session.id).all();
+        const registrations = await env.DB.prepare(`SELECT g.*, r.role, (SELECT COUNT(*) FROM group_registrations earlier
+          WHERE earlier.group_id=r.group_id AND earlier.sequence<=r.sequence) AS position
+          FROM group_registrations r JOIN groups g ON g.id=r.group_id WHERE r.user_id=? ORDER BY g.starts_at`).bind(session.id).all();
+        const ownedCards = owned.results.map(g => `<a class="profile-card" href="/groups/${g.id}"><div><h3>${esc(g.title)}</h3><p>${stamp(g.starts_at)} UTC · ${g.is_open ? 'Open' : 'Closed'}</p></div><b>↗</b></a>`).join('');
+        const cards = registrations.results.map(g => `<article class="panel"><h3><a href="/groups/${g.id}">${esc(g.title)}</a></h3><p>${stamp(g.starts_at)} UTC · ${esc(g.role)} · ${g.position <= g.capacity ? 'Registered' : `Waitlisted · position ${g.position - g.capacity}`}</p><form method="post" action="/groups/${g.id}/cancel">${csrf(session)}<button class="button secondary">Cancel registration</button></form></article>`).join('');
+        return response('My groups', `${pageTitle('GROUP FINDER', 'My groups.', 'Manage your listings and registrations.')}<h2>Your listings</h2><div class="profile-list">${ownedCards || notice('No group listings.')}</div><h2>Your registrations</h2><div class="details-grid">${cards || notice('No group registrations.')}</div>`, session);
+      }
+      const groupMatch = path.match(/^\/groups\/([a-f0-9-]+)$/);
+      if (method === 'GET' && groupMatch) {
+        const g = await env.DB.prepare('SELECT groups.*, users.username FROM groups JOIN users ON users.id=groups.owner_id WHERE groups.id=?').bind(groupMatch[1]).first();
+        if (!g) return errorResponse(404, 'Group not found.', session);
+        const registrations = await env.DB.prepare('SELECT r.*, u.username FROM group_registrations r JOIN users u ON u.id=r.user_id WHERE r.group_id=? ORDER BY r.sequence').bind(g.id).all();
+        const index = registrations.results.findIndex(r => r.user_id === session?.id), owner = session && session.id === g.owner_id;
+        const roster = owner ? `<h2>Registrations</h2>${registrations.results.map((r, i) => `<p>${esc(r.username)} · ${esc(r.role)} · ${i < g.capacity ? 'Registered' : `Waitlist ${i + 1 - g.capacity}`}</p>`).join('') || notice('No registrations yet.')}<form method="post" action="/groups/${g.id}/status">${csrf(session)}<button class="button secondary" name="open" value="${g.is_open ? '0' : '1'}">${g.is_open ? 'Close registration' : 'Reopen registration'}</button></form><form method="post" action="/groups/${g.id}/delete">${csrf(session)}<label class="check"><input type="checkbox" name="confirm" value="1" required> Permanently delete this group and its registrations</label><button class="button secondary">Delete group</button></form>` : '';
+        const signup = session && g.is_open && g.starts_at > new Date().toISOString() ? `<form method="post" action="/groups/${g.id}/register" class="panel form-grid">${csrf(session)}${select('role', 'Role', eventRoles, index >= 0 ? registrations.results[index].role : 'Flexible')}<button class="button">${index >= 0 ? 'Update role' : 'Join group'}</button></form>` : '';
+        return response(g.title, `${pageTitle('GROUP FINDER', g.title, `${g.platform} · ${g.region} · ${stamp(g.starts_at)} UTC`)}<div class="panel"><p>Organized by ${esc(g.username)}</p><p class="preserve">${esc(g.description)}</p><p>${g.is_open ? 'Open' : 'Closed'} · Capacity: ${g.capacity} · Registrations: ${registrations.results.length}</p>${index >= 0 ? `<p>${index < g.capacity ? 'Registered' : `Waitlisted · position ${index + 1 - g.capacity}`}</p><a href="/groups/mine">Manage registration</a>` : ''}</div>${signup}${roster}`, session);
       }
       if (method === 'GET' && path === '/events/new' && session) {
         const guilds = await env.DB.prepare('SELECT id, name FROM guilds WHERE owner_id=? ORDER BY name').bind(session.id).all();
@@ -317,23 +365,26 @@ export default {
         return response('Character search', `${pageTitle('TAMRIEL ARMORY', 'Find your fellow adventurers.', 'Search public, self-reported character profiles.')}<form class="filters panel" method="get">${field('q', 'Character or account name', q)}${select('platform', 'Platform', platforms, platform, true)}${select('region', 'Region', regions, region, true)}${select('alliance', 'Alliance', alliances, alliance, true)}${select('class', 'Class', classes, klass, true)}${select('race', 'Race', races, race, true)}<button class="button">Search</button></form><div class="section-title"><h2>Characters</h2><p>Showing up to 100 public profiles</p></div><div class="profile-list">${cards || notice('No public characters found.')}</div>`, session);
       }
       if (method === 'GET' && path === '/compare') {
-        const available = await env.DB.prepare('SELECT id, name, account_name FROM characters WHERE is_public=1 OR owner_id=? ORDER BY name LIMIT 100').bind(session?.id || '').all();
-        const options = available.results.map(c => `<option value="${esc(c.id)}">${esc(c.name)} · ${esc(c.account_name)}</option>`).join('');
-        const form = `<form method="get" class="panel form-grid"><label>First character<select name="left" required><option value="">Select</option>${options}</select></label><label>Second character<select name="right" required><option value="">Select</option>${options}</select></label><button class="button">Compare</button></form>`;
+        if (!session) return errorResponse(401, 'Sign in to compare with your character.', session);
+        const targetId = url.searchParams.get('character') || '';
+        const target = await env.DB.prepare('SELECT * FROM characters WHERE id=? AND is_public=1 AND owner_id!=?').bind(targetId, session.id).first();
+        if (!target) return errorResponse(404, 'Character not found.', session);
+        const ownId = url.searchParams.get('own') || '';
+        const available = await env.DB.prepare('SELECT id, name, account_name FROM characters WHERE owner_id=? ORDER BY name').bind(session.id).all();
+        const options = available.results.map(c => `<option value="${esc(c.id)}" ${c.id === ownId ? 'selected' : ''}>${esc(c.name)} · ${esc(c.account_name)}</option>`).join('');
+        const form = available.results.length ? `<form method="get" class="panel form-grid"><input type="hidden" name="character" value="${esc(target.id)}"><label>Your character<select name="own" required><option value="">Select</option>${options}</select></label><button class="button">Compare</button></form>` : `<p class="notice">You have no characters yet. <a href="/characters/new">Add a character</a> to compare.</p>`;
         let comparison = '';
-        const left = url.searchParams.get('left'), right = url.searchParams.get('right');
-        if (left || right) {
-          if (!left || !right) return errorResponse(400, 'Choose two characters.', session);
+        if (ownId) {
+          const own = await env.DB.prepare('SELECT * FROM characters WHERE id=? AND owner_id=?').bind(ownId, session.id).first();
+          if (!own) return errorResponse(404, 'Character not found.', session);
           const characters = [];
-          for (const id of [left, right]) {
-            const c = await env.DB.prepare('SELECT * FROM characters WHERE id=? AND (is_public=1 OR owner_id=?)').bind(id, session?.id || '').first();
-            if (!c) return errorResponse(404, 'Character not found.', session);
+          for (const c of [own, target]) {
             const gear = await env.DB.prepare('SELECT * FROM equipment WHERE character_id=? AND build_id IS NULL').bind(c.id).all();
             characters.push({ character: c, gear: gear.results });
           }
           comparison = `<div class="details-grid">${characters.map(({ character: c, gear }) => `<article class="panel"><h2><a href="/characters/${esc(c.id)}">${esc(c.name)}</a></h2><p>${esc(c.account_name)} · ${esc(c.platform)} · ${esc(c.region)}</p><p>${esc(c.race)} · ${esc(c.class)} · ${esc(c.alliance)}</p><p>Level ${c.level} · ${c.champion_points} CP · Mundus: ${esc(c.mundus || 'Not entered')}</p><p>Health: ${c.health || 'Not entered or zero'} · Magicka: ${c.magicka || 'Not entered or zero'} · Stamina: ${c.stamina || 'Not entered or zero'}</p>${['Front', 'Back'].map(bar => `<h3>${bar} bar sets</h3>${setCounts(gear, bar).map(([name, count]) => `<p>${esc(name)}: ${count}</p>`).join('') || '<p>Not entered</p>'}`).join('')}<p class="muted">Profile updated ${stamp(c.updated)} UTC</p></article>`).join('')}</div>`;
         }
-        return response('Compare characters', `${pageTitle('TAMRIEL ARMORY', 'Compare characters.', 'Compare self-reported snapshots, not verified or calculated game stats.')}<p class="muted">Equipment shown is current character gear, not a build. No set effects or buffs are calculated. The selector shows up to 100 accessible characters.</p>${form}${comparison}`, session);
+        return response('Compare characters', `${pageTitle('TAMRIEL ARMORY', `Compare with ${target.name}.`, 'Choose your character to compare self-reported snapshots, not verified or calculated game stats.')}<p class="muted">Equipment shown is current character gear, not a build. No set effects or buffs are calculated.</p>${form}${comparison}`, session);
       }
       if (method === 'GET' && path === '/characters/new' && session) return response('Add character', `${pageTitle('TAMRIEL ARMORY', 'Add a character.', 'Profiles start private.')}${await characterForm(env, {}, session, '/characters/new')}`, session);
       const characterMatch = path.match(/^\/characters\/([a-f0-9-]+)(?:\/(.*))?$/);
@@ -347,7 +398,7 @@ export default {
           const owner = session && c.owner_id === session.id;
           const equipment = await env.DB.prepare('SELECT * FROM equipment WHERE character_id = ? AND build_id IS NULL').bind(c.id).all();
           const achievements = await env.DB.prepare('SELECT * FROM achievements WHERE character_id = ? ORDER BY updated DESC, id').bind(c.id).all();
-          return response(c.name, `<a class="back" href="/characters">← All characters</a>${pageTitle(`${c.platform} / ${c.region} · ${c.is_public ? 'PUBLIC' : 'PRIVATE'}`, c.name, `${c.account_name} · ${c.race} · ${c.class} · ${c.alliance}`)}<div class="meta">${esc(c.title)} · Level ${c.level} · ${c.champion_points} CP · Mundus: ${esc(c.mundus)} · Self-reported${c.discord ? ` · Discord: ${esc(c.discord)}` : ''}</div>${owner ? `<div class="actions"><a class="button secondary" href="/characters/${c.id}/edit">Edit profile</a><a class="button" href="/characters/${c.id}/builds/new">Create build</a></div>` : ''}${equipmentHtml(c, null, equipment.results, owner, session)}${achievementsHtml(c.id, achievements.results, owner, session)}<section><div class="section-title"><div><span class="eyebrow">WAYS TO PLAY</span><h2>Builds</h2></div></div><div class="profile-list">${buildCards || notice('No builds added yet.')}</div></section>`, session);
+          return response(c.name, `<a class="back" href="/characters">← All characters</a>${pageTitle(`${c.platform} / ${c.region} · ${c.is_public ? 'PUBLIC' : 'PRIVATE'}`, c.name, `${c.account_name} · ${c.race} · ${c.class} · ${c.alliance}`)}<div class="meta">${esc(c.title)} · Level ${c.level} · ${c.champion_points} CP · Mundus: ${esc(c.mundus)} · Self-reported${c.discord ? ` · Discord: ${esc(c.discord)}` : ''}</div>${owner ? `<div class="actions"><a class="button secondary" href="/characters/${c.id}/edit">Edit profile</a><a class="button" href="/characters/${c.id}/builds/new">Create build</a></div>` : session ? `<div class="actions"><a class="button secondary" href="/compare?character=${c.id}">Compare with my character</a></div>` : '<div class="actions"><a class="button secondary" href="/login">Sign in to compare</a></div>'}${equipmentHtml(c, null, equipment.results, owner, session)}${achievementsHtml(c.id, achievements.results, owner, session)}<section><div class="section-title"><div><span class="eyebrow">WAYS TO PLAY</span><h2>Builds</h2></div></div><div class="profile-list">${buildCards || notice('No builds added yet.')}</div></section>`, session);
         }
         if (method === 'GET' && tail === 'edit' && session && c.owner_id === session.id) return response('Edit character', `${pageTitle('TAMRIEL ARMORY', 'Edit character.', c.name)}${await characterForm(env, c, session, `/characters/${c.id}/edit`)}`, session);
         if (method === 'GET' && tail === 'builds/new' && session && c.owner_id === session.id) return response('Create build', `${pageTitle('TAMRIEL ARMORY', 'Create build.', c.name)}${buildForm({}, session, `/characters/${c.id}/builds/new`)}`, session);
@@ -450,6 +501,35 @@ export default {
         }
         if (!session) return errorResponse(401, 'Please sign in first.', session);
         if (params.get('csrf') !== session.csrf) return errorResponse(403, 'Invalid request token.', session);
+        if (path === '/messages/send') {
+          const recipient = required(params, 'recipient', 40), body = required(params, 'body', 2000);
+          const window = Math.floor(Date.now() / 3600000);
+          const attempt = await env.DB.prepare(`INSERT INTO message_attempts (user_id, window, attempts) VALUES (?, ?, 1)
+            ON CONFLICT(user_id) DO UPDATE SET window=excluded.window, attempts=CASE WHEN message_attempts.window=excluded.window THEN message_attempts.attempts+1 ELSE 1 END
+            WHERE message_attempts.window!=excluded.window OR message_attempts.attempts<20`).bind(session.id, window).run();
+          if (!attempt.meta.changes) return errorResponse(429, 'Message limit reached. Try again later.', session);
+          const result = await env.DB.prepare(`INSERT INTO private_messages (id, sender_id, recipient_id, body, sent_at)
+            SELECT ?, ?, u.id, ?, ? FROM users u WHERE u.username=? AND u.id!=?
+            AND NOT EXISTS (SELECT 1 FROM message_blocks b WHERE (b.blocker_id=u.id AND b.blocked_id=?) OR (b.blocker_id=? AND b.blocked_id=u.id))`)
+            .bind(crypto.randomUUID(), session.id, body, new Date().toISOString(), recipient, session.id, session.id, session.id).run();
+          if (!result.meta.changes) return errorResponse(400, 'Unable to deliver message.', session);
+          return redirect('/messages');
+        }
+        const messageAction = path.match(/^\/messages\/([a-f0-9-]+)\/(read|delete|block)$/);
+        if (messageAction) {
+          const [, id, action] = messageAction;
+          let result;
+          if (action === 'read') result = await env.DB.prepare('UPDATE private_messages SET read_at=COALESCE(read_at, ?) WHERE id=? AND recipient_id=?').bind(new Date().toISOString(), id, session.id).run();
+          else if (action === 'delete') result = await env.DB.prepare('DELETE FROM private_messages WHERE id=? AND recipient_id=?').bind(id, session.id).run();
+          else result = await env.DB.prepare('INSERT OR IGNORE INTO message_blocks (blocker_id, blocked_id) SELECT recipient_id, sender_id FROM private_messages WHERE id=? AND recipient_id=?').bind(id, session.id).run();
+          if (!result.meta.changes) return errorResponse(404, 'Message not found or sender already blocked.', session);
+          return redirect('/messages');
+        }
+        if (path === '/messages/unblock') {
+          const result = await env.DB.prepare('DELETE FROM message_blocks WHERE blocker_id=? AND blocked_id=?').bind(session.id, required(params, 'user_id', 64)).run();
+          if (!result.meta.changes) return errorResponse(404, 'Blocked user not found.', session);
+          return redirect('/messages');
+        }
         if (path === '/logout') {
           await env.DB.prepare('DELETE FROM sessions WHERE csrf = ?').bind(session.csrf).run();
           return redirect('/', 'tamriel_session=; HttpOnly; Secure; SameSite=Lax; Path=/; Max-Age=0');
@@ -499,6 +579,35 @@ export default {
           if (!result.meta.changes) return errorResponse(404, 'Event or registration not found.', session);
           return redirect(action === 'register' ? `/events/${id}` : action === 'cancel' ? '/events/mine' : '/events');
         }
+          if (path === '/groups/new') {
+            const capacity = integer(params, 'capacity', 100);
+            if (!capacity) throw new InputError('Capacity must be between 1 and 100.');
+            const id = crypto.randomUUID();
+            await env.DB.prepare(`INSERT INTO groups (id, owner_id, title, description, platform, region, starts_at, capacity, created)
+              VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`).bind(id, session.id, required(params, 'title'), optional(params, 'description', 2000),
+              choice(params, 'platform', platforms), choice(params, 'region', regions), eventStart(params), capacity, new Date().toISOString()).run();
+            return redirect(`/groups/${id}`);
+          }
+          const groupAction = path.match(/^\/groups\/([a-f0-9-]+)\/(register|cancel|status|delete)$/);
+          if (groupAction) {
+            const [, id, action] = groupAction;
+            let result;
+            if (action === 'register') {
+              result = await env.DB.prepare(`INSERT INTO group_registrations (group_id, user_id, role, created)
+                SELECT id, ?, ?, ? FROM groups WHERE id=? AND is_open=1 AND starts_at>?
+                ON CONFLICT(group_id, user_id) DO UPDATE SET role=excluded.role`).bind(session.id, choice(params, 'role', eventRoles), new Date().toISOString(), id, new Date().toISOString()).run();
+            } else if (action === 'cancel') {
+              result = await env.DB.prepare('DELETE FROM group_registrations WHERE group_id=? AND user_id=?').bind(id, session.id).run();
+            } else if (action === 'status') {
+              const open = choice(params, 'open', ['0', '1']);
+              result = await env.DB.prepare('UPDATE groups SET is_open=? WHERE id=? AND owner_id=?').bind(Number(open), id, session.id).run();
+            } else {
+              if (params.get('confirm') !== '1') throw new InputError('Confirm group deletion.');
+              result = await env.DB.prepare('DELETE FROM groups WHERE id=? AND owner_id=?').bind(id, session.id).run();
+            }
+            if (!result.meta.changes) return errorResponse(404, 'Group or registration not found.', session);
+            return redirect(action === 'register' || action === 'status' ? `/groups/${id}` : action === 'cancel' ? '/groups/mine' : '/groups');
+          }
         if (path === '/applications') {
           const guildId = required(params, 'guild_id', 64);
           const message = required(params, 'message', 2000);
