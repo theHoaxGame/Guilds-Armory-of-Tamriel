@@ -29,7 +29,7 @@ function csrf(session) { return `<input type="hidden" name="csrf" value="${esc(s
 function layout(title, body, session) {
   return `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><meta name="theme-color" content="#101413"><title>${esc(title)} · Tamriel Community</title><link rel="stylesheet" href="/style.css"></head><body>
   <header class="topbar"><a class="brand" href="/">✦ <span>TAMRIEL <b>COMMUNITY</b></span></a><nav aria-label="Main navigation"><a href="/characters">Armory</a><a href="/guilds">Guilds</a>${session ? '<a href="/applications">Applications</a><a href="/recruitment">Recruitment</a><a href="/dashboard">My account</a>' : '<a href="/login">Sign in</a><a class="nav-button" href="/register">Join</a>'}</nav></header>
-  <main>${body}</main><footer><span>✦ TAMRIEL COMMUNITY</span><p>An independent community project. Not affiliated with or endorsed by ZeniMax Online Studios or Bethesda. Profiles and guild listings are user-submitted.</p><p><a href="/guidelines">Community guidelines</a> · <a href="/art-credits">Art credits</a></p></footer></body></html>`;
+  <main>${body}</main><footer><span>✦ TAMRIEL COMMUNITY</span><p>An independent community project. Not affiliated with or endorsed by ZeniMax Online Studios or Bethesda. Profiles and guild listings are user-submitted.</p><p><a href="/guidelines">Community guidelines</a> · <a href="/art-credits">Art credits</a>${session ? ' · <a href="/account/delete">Delete account</a>' : ''}</p></footer></body></html>`;
 }
 
 async function sha256(value) {
@@ -246,6 +246,9 @@ export default {
         const form = guilds.results.length ? `<form class="panel form-grid" method="post" action="/applications">${csrf(session)}<label>Guild<select name="guild_id">${guilds.results.map(g => `<option value="${esc(g.id)}">${esc(g.name)}</option>`).join('')}</select></label>${field('message', 'Application message', '', { textarea: true, required: true, max: 2000 })}<p class="muted full">Shared privately with the guild listing owner. Avoid sensitive personal information. Submitted applications cannot be edited; withdraw and apply again if needed.</p><button class="button">Submit application</button></form>` : notice('No public guilds are currently accepting applications.');
         return response('My applications', `${pageTitle('TAMRIEL GUILDS', 'My applications.', 'Apply to a public guild and check your application status.')}<div class="details-grid">${cards || notice('No applications yet.')}</div><h2>Apply to a guild</h2>${form}`, session);
       }
+      if (method === 'GET' && path === '/account/delete' && session) {
+        return response('Delete account', `${pageTitle('ACCOUNT', 'Delete your account?', 'This cannot be undone.')}<div class="panel"><p>This permanently deletes your account, sessions, characters, builds, equipment, achievements, guild listings and applications. Applications submitted to your guild listings will also be deleted.</p><form method="post" action="/account/delete" class="form-grid">${csrf(session)}${field('confirmation', 'Type DELETE to confirm', '', { required: true })}<div class="actions"><button class="button">Permanently delete account</button><a class="button secondary" href="/dashboard">Cancel</a></div></form></div>`, session);
+      }
       if (method === 'GET' && path === '/recruitment' && session) {
         const applications = await env.DB.prepare(`SELECT a.*, g.name AS guild_name, u.username FROM guild_applications a
           JOIN guilds g ON g.id = a.guild_id JOIN users u ON u.id = a.applicant_id
@@ -385,6 +388,11 @@ export default {
         if (params.get('csrf') !== session.csrf) return errorResponse(403, 'Invalid request token.', session);
         if (path === '/logout') {
           await env.DB.prepare('DELETE FROM sessions WHERE csrf = ?').bind(session.csrf).run();
+          return redirect('/', 'tamriel_session=; HttpOnly; Secure; SameSite=Lax; Path=/; Max-Age=0');
+        }
+        if (path === '/account/delete') {
+          if (params.get('confirmation') !== 'DELETE') return errorResponse(400, 'Type DELETE to confirm account deletion.', session);
+          await env.DB.prepare('DELETE FROM users WHERE id = ?').bind(session.id).run();
           return redirect('/', 'tamriel_session=; HttpOnly; Secure; SameSite=Lax; Path=/; Max-Age=0');
         }
         if (path === '/applications') {

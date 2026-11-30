@@ -17,7 +17,8 @@ database, `PORT` to change the port, and `HOST` to change the bind address.
 Run `node --test` for the automated tests.
 
 Accounts are local to this application, not ESO accounts. There is no password
-recovery or email verification. For a public deployment, use HTTPS, set
+recovery or email verification. Signed-in users can permanently delete their
+account and associated application data from the footer. For a public deployment, use HTTPS, set
 `SECURE_COOKIES=1`, configure `PUBLIC_ORIGIN` to the exact HTTPS origin,
 back up the database, and provide appropriate operational security, abuse
 prevention, privacy and account-recovery procedures. The built-in in-memory

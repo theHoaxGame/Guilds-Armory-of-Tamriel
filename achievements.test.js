@@ -106,6 +106,14 @@ async function exerciseRecruitment(request) {
   assert.equal((await post(`/applications/${applicationId}/withdraw`, { csrf: applicant.csrf }, applicant.cookie)).status, 404);
   assert.equal((await post(`${guild.location}/edit`, { ...guildData, recruitment: 'Closed' }, owner.cookie)).status, 303);
   assert.equal((await post('/applications', { ...data, csrf: outsider.csrf }, outsider.cookie)).status, 400);
+  assert.equal((await post('/account/delete', { csrf: 'bad', confirmation: 'DELETE' }, applicant.cookie)).status, 403);
+  assert.equal((await post('/account/delete', { csrf: applicant.csrf, confirmation: 'delete' }, applicant.cookie)).status, 400);
+  assert.equal((await post('/account/delete', { csrf: applicant.csrf, confirmation: 'DELETE' }, applicant.cookie)).status, 303);
+  assert.equal((await get('/dashboard', applicant.cookie)).status, 404);
+  assert.doesNotMatch((await get('/recruitment', owner.cookie)).text, /Reapplied/);
+  assert.equal((await post('/account/delete', { csrf: owner.csrf, confirmation: 'DELETE' }, owner.cookie)).status, 303);
+  assert.equal((await get(guild.location)).status, 404);
+  assert.equal((await get('/dashboard', outsider.cookie)).status, 200);
 }
 
 test('local achievement and recruitment workflows enforce privacy and ownership', async t => {
