@@ -542,18 +542,7 @@ function createApp(db, config = {}) {
         return res.end(JSON.stringify({ status: 'ok', database: 'ready' }));
       }
       if (req.method === 'GET' && p.startsWith('/assets/eso/')) {
-        const assets = new Map([
-          ['/assets/eso/ESO_2025KeyArt.jpg', ['image/jpeg', 'ESO_2025KeyArt.jpg']],
-          ['/assets/eso/StoneTexture_BG.jpg', ['image/jpeg', 'StoneTexture_BG.jpg']],
-          ['/assets/eso/ESO_Primary_Wordmark.png', ['image/png', 'ESO_Primary_Wordmark.png']],
-          ['/assets/eso/ESO_lockup_darkbg.png', ['image/png', 'ESO_lockup_darkbg.png']],
-          ['/assets/eso/ESO_Community_Group.png', ['image/png', 'ESO_Community_Group.png']]
-        ]);
-        const asset = assets.get(p);
-        if (!asset) return send(res, 404, notice('Asset not found.'), session);
-        const file = path.join(__dirname, 'public', 'eso', asset[1]);
-        res.writeHead(200, { 'Content-Type': asset[0], 'Cache-Control': 'public, max-age=86400', 'X-Content-Type-Options': 'nosniff' });
-        return res.end(fs.readFileSync(file));
+        return send(res, 404, notice('Asset not found.'), session);
       }
       if (req.method === 'GET' && p === '/') return send(res, 200, `<section class="hero dual-hero"><div class="hero-inner"><span class="eyebrow">THE COMMUNITY OF TAMRIEL</span><h1>Find your people.<br><em>Forge your legend.</em></h1><p>Discover guilds, inspect characters and share the builds that carry you through the realms of ESO.</p><div class="actions"><a class="button" href="/guilds">Find a guild <span>→</span></a><a class="button secondary" href="/characters">Explore the armory</a></div><div class="hero-note">✦ &nbsp; Guild discovery &nbsp; · &nbsp; Character builds &nbsp; · &nbsp; Player communities</div></div><div class="crest" aria-hidden="true"><div>✧</div><span>TAMRIEL<br>COMMUNITY</span></div></section><section class="discovery-duo"><article class="discovery-card armory-card"><span class="eyebrow">TAMRIEL ARMORY</span><h2>Every legend has a loadout.</h2><p>Search public characters, inspect equipment and build details, and share your own documented setup.</p><a class="button" href="/characters">Explore characters <span>→</span></a></article><article class="discovery-card guild-card"><span class="eyebrow">TAMRIEL GUILDS</span><h2>Find the people worth playing with.</h2><p>Explore guilds by platform, region, alliance, focus and recruitment status.</p><a class="button" href="/guilds">Find a guild <span>→</span></a></article></section><section class="intro"><span class="eyebrow">BUILT FOR THE ESO COMMUNITY</span><h2>Choose your path.</h2><div class="feature-grid"><article><span>01 / ARMORY</span><h3>Show your character</h3><p>Public profiles, gear and bar-aware build details.</p></article><article><span>02 / GUILDS</span><h3>Discover your community</h3><p>Find guilds with the focus and playstyle that fit you.</p></article><article><span>03 / TOGETHER</span><h3>Build your story</h3><p>Community discovery for the adventures ahead.</p></article></div></section>`, session);
       if (req.method === 'GET' && p === '/guidelines') {
@@ -561,7 +550,7 @@ function createApp(db, config = {}) {
         return send(res, 200, `<article class="guidelines panel">${renderGuidelines(markdown)}</article>`, session);
       }
       if (req.method === 'GET' && p === '/art-credits') {
-        return send(res, 200, `<article class="guidelines panel">${pageTitle('CREATOR RESOURCES', 'Art and visual credits', 'Official ESO artwork used with attribution and without claiming endorsement.')}<div class="asset-preview"><img src="/assets/eso/ESO_2025KeyArt.jpg" alt="The Elder Scrolls Online 2025 key art"><p>ESO 2025 key art - official Creator Resources asset.</p></div><div class="asset-preview community-art-preview"><img src="/assets/eso/ESO_Community_Group.png" alt="Elder Scrolls Online community group artwork"><p>ESO community group artwork - official community visual supplied for the guild and community direction.</p></div><h3>Permitted use</h3><p>This project uses the supplied 2025 ESO Creator Resources key art, stone texture, approved ESO wordmark assets and official ESO community artwork solely for an unofficial fan community presentation.</p><p>ESO, ZeniMax Online Studios, Bethesda and their logos and artwork are third-party trademarks and copyrighted properties. Tamriel Armory and Tamriel Guilds are independent projects and are not affiliated with or endorsed by ZeniMax or Bethesda.</p><h3>Included assets</h3><ul><li>ESO 2025 key art</li><li>ESO community group artwork</li><li>Stone texture background</li><li>ESO primary wordmark</li><li>ESO dark-background lockup</li></ul><p class="muted">Brand-lockup and key-art use remains subject to the included 2025 ESO Brand Guide and applicable ESO terms.</p></article>`, session);
+        return send(res, 200, `<article class="guidelines panel">${pageTitle('CREATOR RESOURCES', 'Art and visual credits', 'An independent community project.')}<p>This site uses original styling rather than third-party artwork. ESO, ZeniMax Online Studios, Bethesda, and their trademarks are third-party property. Tamriel Community is not affiliated with or endorsed by them.</p><p>ESO creator resources are available from the <a href="https://www.elderscrollsonline.com/en-us/community" rel="noopener noreferrer">official community page</a>. Their inclusion in a resource package does not establish permission for every use.</p></article>`, session);
       }
       if (req.method === 'GET' && p === '/characters') {
         const values = ['q', 'platform', 'region', 'alliance', 'class', 'race'].map(k => (url.searchParams.get(k) || '').trim().slice(0, 120));

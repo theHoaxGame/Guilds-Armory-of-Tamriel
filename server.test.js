@@ -39,7 +39,7 @@ test('community guidelines are public and linked', async t => {
   assert.match(body, /href="\/guidelines">Community guidelines<\/a>/);
 });
 
-test('official art routes are allowlisted and credits are public', async t => {
+test('unverified art is not served and credits are public', async t => {
   const db = openDatabase(':memory:');
   const server = http.createServer(createApp(db));
   await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
@@ -49,11 +49,9 @@ test('official art routes are allowlisted and credits are public', async t => {
   assert.equal(credits.status, 200);
   assert.match(await credits.text(), /Art and visual credits/);
   const keyArt = await fetch(origin + '/assets/eso/ESO_2025KeyArt.jpg');
-  assert.equal(keyArt.status, 200);
-  assert.equal(keyArt.headers.get('content-type'), 'image/jpeg');
+  assert.equal(keyArt.status, 404);
   const communityArt = await fetch(origin + '/assets/eso/ESO_Community_Group.png');
-  assert.equal(communityArt.status, 200);
-  assert.equal(communityArt.headers.get('content-type'), 'image/png');
+  assert.equal(communityArt.status, 404);
   assert.equal((await fetch(origin + '/assets/eso/SECRET.txt')).status, 404);
 });
 

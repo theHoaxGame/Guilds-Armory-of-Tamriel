@@ -151,23 +151,11 @@ content can lag live balance changes, UESP may be used for background
 cross-checking but must not override current official patch notes or
 user-verified game snapshots.
 
-## Official ESO creator assets
+## Visual assets
 
-The `public/eso` directory contains a selected set of assets supplied by the
-ESO Community creator-resources package:
-
-- ESO 2025 key art
-- ESO community group artwork
-- ESO stone texture background
-- ESO primary wordmark
-- ESO dark-background lockup
-
-These assets are used only to support an independent, clearly unofficial
-presentation. The application footer and `/art-credits` page state that it is
-not affiliated with or endorsed by ZeniMax Online Studios or Bethesda. The
-assets remain subject to the included 2025 ESO Brand Guide and applicable ESO
-terms. Official logos and key art must not be presented as the application's own
-brand or as evidence of endorsement.
-The supplied brand guide and the provenance of the separately supplied group
-image have not yet been verified; their presence does not establish a license
-for every use.
+The site uses original CSS styling rather than third-party artwork. The supplied
+2025 ESO Brand Guide describes presentation rules but does not itself establish
+permission for this site's use. ESO's
+[community page](https://www.elderscrollsonline.com/en-us/community) offers
+creator resources; obtain and document applicable permission before deploying
+any of them. The separately supplied group image's provenance remains unverified.

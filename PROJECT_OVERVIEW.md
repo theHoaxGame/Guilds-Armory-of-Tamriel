@@ -2,9 +2,8 @@
 
 ## Executive summary
 
-This repository contains the first implementation of a unified ESO community
-platform. Tamriel Armory is the implemented character and build armory. Tamriel
-Guilds is an approved community policy and the next major product module.
+This repository contains a beta implementation of a unified ESO community
+platform, including a character and build armory and basic guild discovery.
 ESO, ZeniMax and Bethesda intellectual property remain third-party; the
 platform must not imply official affiliation or verified game data.
 
@@ -12,8 +11,8 @@ platform must not imply official affiliation or verified game data.
 
 1. The original request combined two overlapping products: a character armory
    and a guild/community network.
-2. The current repository is correctly focused on the armory core, but is not
-   yet a guild platform.
+2. The current beta includes basic guild features, but not the complete
+   guild and community platform.
 3. The app should use a single account system and separate public entities:
    users, player profiles, characters, guilds, guild memberships, applications,
    recruitment listings, events, groups, and moderation records.

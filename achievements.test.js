@@ -450,6 +450,8 @@ test('Pages Worker achievement and recruitment workflows enforce privacy and own
   const source = fs.readFileSync(path.join(__dirname, 'dist', '_worker.js'), 'utf8');
   const worker = (await import(`data:text/javascript;base64,${Buffer.from(source).toString('base64')}`)).default;
   const request = (url, options) => worker.fetch(new Request(`https://example.test${url}`, options), env);
+  assert.equal((await request('/assets/eso/ESO_2025KeyArt.jpg')).status, 404);
+  assert.equal((await request('/assets/eso/ESO_Community_Group.png')).status, 404);
   await exerciseAchievements(request, 'North America');
   await exerciseRecruitment(request, db);
   await exerciseMessages(request);

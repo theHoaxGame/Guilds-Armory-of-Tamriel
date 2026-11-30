@@ -5,31 +5,28 @@ represent third-party endorsement or permission to reuse third-party data.
 
 ## 1. Repository assets already included
 
-### Official ESO Creator Resources
+### ESO Creator Resources
 
 Source:
 <https://www.elderscrollsonline.com/en-us/community>
 
-The 2025 ESO Creator Resources package provided directly to the project is
-stored under `public/eso`:
-
-- `ESO_2025KeyArt.jpg`: homepage atmosphere and art-credit preview.
-- `ESO_Community_Group.png`: separately supplied community artwork; its source
-  and reuse terms have not been independently verified.
-- `StoneTexture_BG.jpg`: subtle dark background texture.
-- `ESO_Primary_Wordmark.png`: supplied wordmark asset.
-- `ESO_lockup_darkbg.png`: supplied lockup asset.
+The supplied 2025 ESO Brand Guide was inspected on November 29, 2026. It
+describes visual presentation rules but does not itself establish a license for
+this website. The community page offers a creator resources download, but its
+availability alone does not establish permission for every use. The separately
+supplied group image's provenance has not been independently verified.
+These images are not included in the current deployment or source tree; use
+requires documented permission and applicable terms review.
 
 Rules:
 
 - Keep visible unofficial/not-endorsed wording.
 - Do not use ESO branding as the Tamriel Guilds or Tamriel Armory primary logo.
 - Do not imply that ZeniMax, Bethesda or ESO operates or verifies the platform.
-- Keep the official 2025 Brand Guide as the authority for clear-space, contrast,
-  lockups and approved use. Re-check it before expanding or commercializing use.
+- Consult the official 2025 Brand Guide for clear-space, contrast and lockups
+  if permission for a particular use is obtained.
 - Replace 2025 artwork when the team chooses to use a later creator package.
-- The guide has not yet been successfully inspected; do not assume the package
-  grants unrestricted reuse or commercial rights.
+- Do not assume the package grants unrestricted reuse or commercial rights.
 
 ### Original platform assets
 
