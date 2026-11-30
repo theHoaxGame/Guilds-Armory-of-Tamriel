@@ -179,6 +179,54 @@ async function exerciseFeatured(request, db) {
   assert.equal(db.prepare('SELECT count(*) AS n FROM featured_audit').get().n, 7);
 }
 
+async function exerciseAchievementCatalog(request, db) {
+  const password = 'a secure password';
+  async function get(url, cookie = '') {
+    const r = await request(url, { headers: { cookie } });
+    return { status: r.status, text: await r.text() };
+  }
+  async function post(url, values, cookie = '') {
+    const r = await request(url, { method: 'POST', headers: { cookie, 'content-type': 'application/x-www-form-urlencoded' }, body: new URLSearchParams(values), redirect: 'manual' });
+    return { status: r.status, cookie: r.headers.get('set-cookie')?.split(';')[0] };
+  }
+  async function register(username) {
+    const user = await post('/register', { username, password });
+    assert.equal(user.status, 303);
+    user.csrf = (await get('/dashboard', user.cookie)).text.match(/name="csrf" value="([^"]+)"/)[1];
+    user.id = db.prepare('SELECT id FROM users WHERE username=?').get(username).id;
+    return user;
+  }
+  const admin = await register('catalog_admin'), member = await register('catalog_member');
+  const now = new Date().toISOString(), characterId = randomUUID(), profile = `/characters/${characterId}`;
+  db.prepare("INSERT INTO staff_access (user_id,rank,updated_at) VALUES (?,'owner',?)").run(admin.id, now);
+  db.prepare("INSERT INTO characters (id,owner_id,name,account_name,platform,region,alliance,class,race,is_public,updated) VALUES (?,?,'Hero','@hero','PC/Mac','NA','Aldmeri Dominion','Arcanist','Khajiit',1,?)").run(characterId, member.id, now);
+  assert.doesNotMatch((await get(profile, member.cookie)).text, /Add Trials entry|Add Arenas entry|Add Dungeons entry/);
+  for (const group of ['Trials', 'Arenas', 'Dungeons']) assert.match((await get(profile, admin.cookie)).text, new RegExp(`Add ${group} entry`));
+  const add = (actor, values) => post('/admin/achievement-catalog', values, actor.cookie);
+  const base = { csrf: admin.csrf, password, character: characterId };
+  assert.equal((await add(member, { ...base, csrf: member.csrf, group: 'Trials', name: 'No permission' })).status, 404);
+  assert.equal((await add(admin, { ...base, csrf: 'bad', group: 'Trials', name: 'Bad token' })).status, 403);
+  assert.equal((await add(admin, { ...base, group: 'Trials', name: 'Sunspire' })).status, 400);
+  assert.equal((await add(admin, { ...base, group: 'Dungeons', name: 'Invalid dungeon' })).status, 400);
+  for (const entry of [
+    { group: 'Trials', name: 'New trial', partial_1: 'First boss', hard_mode: 'Final boss', trifecta: 'Trial title' },
+    { group: 'Arenas', name: 'New arena', trifecta: 'Arena title' },
+    { group: 'Dungeons', name: 'New dungeon', trifecta: 'Dungeon title' }
+  ]) assert.equal((await add(admin, { ...base, ...entry })).status, 303);
+  assert.equal((await add(admin, { ...base, group: 'Trials', name: 'NEW TRIAL' })).status, 400);
+  const rows = db.prepare('SELECT id,category FROM achievement_catalog').all();
+  const trial = rows.find(row => row.category === 'Trials').id;
+  const arena = rows.find(row => row.category === 'Arenas').id;
+  const dungeon = rows.find(row => row.category === 'Dungeons').id;
+  const changed = new URLSearchParams({ csrf: member.csrf, progress_form: '1' });
+  for (const key of [`${trial}:1`, `${arena}:5`, `${dungeon}:4`]) changed.append('completed', key);
+  assert.equal((await post(`${profile}/achievements/progress`, changed, member.cookie)).status, 303);
+  const publicPage = (await get(profile)).text;
+  for (const label of ['New trial', 'First boss', 'New arena', 'Arena title', 'New dungeon', 'Dungeon title']) assert.ok(publicPage.includes(label));
+  assert.equal((publicPage.match(/aria-label="Marked completed">X/g) || []).length, 3);
+  assert.equal((await post(`${profile}/achievements/progress`, { csrf: member.csrf, progress_form: '1', completed: `${dungeon}:0` }, member.cookie)).status, 400);
+}
+
 test('moderation migration preserves existing staff and reports without granting enforcement', () => {
   const db = new DatabaseSync(':memory:');
   try {
@@ -195,7 +243,7 @@ test('moderation migration preserves existing staff and reports without granting
   } finally { db.close(); }
 });
 
-for (const [label, exercise] of [['administration', exerciseAdministration], ['moderation holds', exerciseModeration], ['featured listings', exerciseFeatured]]) test(`local ${label} enforces permission boundaries`, async t => {
+for (const [label, exercise] of [['administration', exerciseAdministration], ['moderation holds', exerciseModeration], ['featured listings', exerciseFeatured], ['achievement catalog', exerciseAchievementCatalog]]) test(`local ${label} enforces permission boundaries`, async t => {
   const db = openDatabase(':memory:');
   const server = http.createServer(createApp(db));
   await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
@@ -204,7 +252,7 @@ for (const [label, exercise] of [['administration', exerciseAdministration], ['m
   await exercise((url, options) => fetch(origin + url, options), db);
 });
 
-for (const [label, exercise] of [['administration', exerciseAdministration], ['moderation holds', exerciseModeration], ['featured listings', exerciseFeatured]]) test(`Pages ${label} enforces permission boundaries`, async t => {
+for (const [label, exercise] of [['administration', exerciseAdministration], ['moderation holds', exerciseModeration], ['featured listings', exerciseFeatured], ['achievement catalog', exerciseAchievementCatalog]]) test(`Pages ${label} enforces permission boundaries`, async t => {
   const db = new DatabaseSync(':memory:');
   for (const migration of fs.readdirSync(path.join(__dirname, 'migrations')).filter(f => f.endsWith('.sql')).sort()) db.exec(fs.readFileSync(path.join(__dirname, 'migrations', migration), 'utf8'));
   t.after(() => db.close());

@@ -77,14 +77,14 @@ arenas, including veteran and applicable individual hard modes, trial and arena
 trifectas, arena no-death and selected dungeon trifectas. Owners save their own selections; visitors see an X for
 each marked completion. Blank cells do not establish incompletion, and the
 checklist is self-reported, unverified and follows character privacy. Existing
-manual showcase entries are unaffected. There is no game-data achievement
-catalog or importer.
+manual achievement entries are unaffected. Administrators with user-management
+access can add rows to each checklist for all characters, with category-specific
+achievement titles; these do not verify game data. There is no game-data
+importer.
 
 Advanced guild advertisements, comparison and leaderboards remain incomplete.
-Owners can also add manual crafting and
-collection showcase entries with reported scope and notes. Entries are
-unverified, follow the character's privacy setting, and have no game catalog or
-automatic synchronization. Update times reflect website edits.
+Crafting and collections are no longer displayed; previously saved showcase
+entries are retained.
 From another player's public character profile, a signed-in user can compare it
 with one of their own characters, including a private one. The basic comparison
 shows snapshots and per-bar set counts; it does not calculate effective stats.

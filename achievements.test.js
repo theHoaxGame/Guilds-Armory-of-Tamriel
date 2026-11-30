@@ -125,11 +125,9 @@ async function exerciseAchievements(request, region, db) {
   assert.match(ownPage.text, /&lt;My achievement&gt;/);
   assert.match(ownPage.text, /&lt;script&gt;not executable&lt;\/script&gt;/);
   assert.match(ownPage.text, /Manually entered and unverified/);
-  assert.match(ownPage.text, /&lt;Alchemy&gt;/);
-  assert.match(ownPage.text, /&lt;learned&gt;/);
-  assert.match(ownPage.text, /Collected mount/);
-  const craftingPath = ownPage.text.match(/action="([^"]+\/showcases\/crafting\/[a-f0-9-]+)\/edit"/)[1];
-  const collectionPath = ownPage.text.match(/action="([^"]+\/showcases\/collection\/[a-f0-9-]+)\/edit"/)[1];
+  assert.doesNotMatch(ownPage.text, /<h2>Crafting<\/h2>|<h2>Collections<\/h2>|&lt;Alchemy&gt;|Collected mount/);
+  const craftingPath = `${profile}/showcases/crafting/${db.prepare("SELECT id FROM character_showcases WHERE character_id=? AND kind='crafting'").get(characterId).id}`;
+  const collectionPath = `${profile}/showcases/collection/${db.prepare("SELECT id FROM character_showcases WHERE character_id=? AND kind='collection'").get(characterId).id}`;
   assert.equal((await post(`${craftingPath}/edit`, { csrf: otherToken, name: 'Stolen', scope: 'Unknown' }, other.cookie)).status, 404);
   assert.equal((await post(`${craftingPath.replace('/crafting/', '/collection/')}/delete`, { csrf: token }, owner.cookie)).status, 404);
   assert.equal((await post(`${craftingPath}/edit`, { csrf: token, name: 'Updated crafting', scope: 'Unknown', notes: '' }, owner.cookie)).status, 303);
@@ -155,8 +153,8 @@ async function exerciseAchievements(request, region, db) {
   assert.match(publicPage.text, /Revised/);
   assert.match(publicPage.text, /Character-specific/);
   assert.match(publicPage.text, /Discord: &lt;discord-name&gt;/);
-  assert.match(publicPage.text, /Updated crafting/);
-  assert.match(publicPage.text, /Collected mount/);
+  assert.doesNotMatch(publicPage.text, /Updated crafting|Collected mount/);
+  assert.equal(db.prepare('SELECT count(*) AS n FROM character_showcases WHERE character_id=?').get(characterId).n, 2);
   assert.doesNotMatch(publicPage.text, /Edit crafting entry/);
   assert.equal((await post(`${collectionPath}/delete`, { csrf: token }, owner.cookie)).status, 303);
   assert.doesNotMatch((await get(profile)).text, /Collected mount/);
@@ -650,6 +648,7 @@ test('Pages Worker achievement and recruitment workflows enforce privacy and own
   db.exec(fs.readFileSync(path.join(__dirname, 'migrations', '0017_two_factor.sql'), 'utf8'));
   db.exec(fs.readFileSync(path.join(__dirname, 'migrations', '0018_trial_progress.sql'), 'utf8'));
   db.exec(fs.readFileSync(path.join(__dirname, 'migrations', '0019_featured_listings.sql'), 'utf8'));
+  db.exec(fs.readFileSync(path.join(__dirname, 'migrations', '0020_achievement_catalog.sql'), 'utf8'));
   t.after(() => db.close());
   const env = {
     DB: {

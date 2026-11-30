@@ -370,11 +370,23 @@ const trialProgressGroups = [
   ], [4]]
 ];
 const trialProgressColumns = ['Veteran', 'Partial HM 1', 'Partial HM 2', 'Hard mode', 'Trifecta', 'No-death'];
-const trialProgressKeys = new Set(trialProgressGroups.flatMap(([, rows, columns]) => rows.flatMap(([id, , details]) =>
-  columns.filter(index => ['Veteran', ...details][index]).map(index => `${id}:${index}`))));
-function trialProgressHtml(characterId, progress, editable, session) {
+function progressGroups(custom) {
+  return trialProgressGroups.map(([group, rows, columns]) => [group, [...rows, ...custom.filter(item => item.category === group).map(item => [item.id, item.name, JSON.parse(item.details)])], columns]);
+}
+function progressKeys(groups) {
+  return new Set(groups.flatMap(([, rows, columns]) => rows.flatMap(([id, , details]) =>
+    columns.filter(index => ['Veteran', ...details][index]).map(index => `${id}:${index}`))));
+}
+function achievementCatalogForm(group, characterId, session) {
+  const details = group === 'Trials'
+    ? `${field('partial_1', 'Partial hard mode 1 title (optional)', '', { max: 120 })}${field('partial_2', 'Partial hard mode 2 title (optional)', '', { max: 120 })}${field('hard_mode', 'Hard mode title (leave blank to omit)', 'Hard mode', { max: 120 })}${field('trifecta', 'Trifecta title (leave blank to omit)', 'Trifecta', { max: 120 })}`
+    : group === 'Arenas' ? `${field('trifecta', 'Trifecta achievement title (optional)', '', { max: 120 })}<p>Veteran and no-death checkboxes are included.</p>`
+      : field('trifecta', 'Dungeon trifecta achievement title', '', { required: true, max: 120 });
+  return `${pageTitle('ADMINISTRATION', `Add ${group} entry.`, 'This adds a row to every character’s achievement table.')}<form method="post" action="/admin/achievement-catalog" class="panel form-grid">${csrf(session)}<input type="hidden" name="group" value="${esc(group)}"><input type="hidden" name="character" value="${esc(characterId)}">${field('name', 'Activity name', '', { required: true, max: 120 })}${details}${field('password', 'Your current password', '', { type: 'password', required: true, max: 128 })}<button class="button">Add entry</button></form><p><a href="${characterId ? `/characters/${esc(characterId)}#achievements` : '/admin'}">Cancel</a></p>`;
+}
+function trialProgressHtml(characterId, progress, editable, session, custom) {
   const completed = new Set(progress ? JSON.parse(progress.completed) : []);
-  const tables = trialProgressGroups.map(([group, rows, columns]) => `<div class="progress-table-wrap"><table class="progress-table${group === 'Dungeons' ? ' progress-table-dungeons' : group === 'Arenas' ? ' progress-table-arenas' : ''}">
+  const tables = progressGroups(custom).map(([group, rows, columns]) => `<div class="progress-table-wrap"><table class="progress-table${group === 'Dungeons' ? ' progress-table-dungeons' : group === 'Arenas' ? ' progress-table-arenas' : ''}">
     <caption>${group}</caption><thead><tr><th scope="col">${group === 'Dungeons' ? 'Dungeon' : 'Activity'}</th>${columns.map(index => `<th scope="col">${group === 'Dungeons' ? 'Dungeon trifectas' : trialProgressColumns[index]}</th>`).join('')}</tr></thead>
     <tbody>${rows.map(([id, name, details]) => `<tr><th scope="row">${esc(name)}</th>${columns.map(index => {
       const label = ['Veteran', ...details][index];
@@ -385,11 +397,11 @@ function trialProgressHtml(characterId, progress, editable, session) {
         ? `<input type="checkbox" name="completed" value="${esc(key)}" aria-label="${esc(description)}"${marked ? ' checked' : ''}>`
         : marked ? '<span class="progress-mark" aria-label="Marked completed">X</span>' : '<span class="visually-hidden">Not marked completed</span>';
       return `<td>${value}${index > 0 && label !== trialProgressColumns[index] ? `<span class="progress-label">${esc(label)}</span>` : ''}</td>`;
-    }).join('')}</tr>`).join('')}</tbody></table></div>`).join('');
+    }).join('')}</tr>`).join('')}</tbody></table></div>${session?.can_manage_users ? `<a class="button secondary" href="/admin/achievement-catalog?group=${group}&amp;character=${esc(characterId)}">Add ${group} entry</a>` : ''}`).join('');
   const content = `${tables}${editable ? '<button class="button">Save achievement progress</button>' : ''}`;
   return `<div class="trial-progress"><h3>Trials, arenas &amp; dungeons</h3><p class="muted">Self-reported and unverified. Unmarked does not necessarily mean incomplete; achievements may be account-wide. Progress follows this character's privacy setting.</p>${editable ? `<form method="post" action="/characters/${characterId}/achievements/progress">${csrf(session)}<input type="hidden" name="progress_form" value="1">${content}</form>` : content}</div>`;
 }
-function achievementsHtml(characterId, achievements, progress, editable, session) {
+function achievementsHtml(characterId, achievements, progress, editable, session, custom) {
   const base = `/characters/${characterId}/achievements`;
   const form = (achievement, action) => `<form method="post" action="${action}" class="form-grid">${csrf(session)}
     ${field('name', 'Achievement name', achievement.name, { required: true })}
@@ -397,21 +409,7 @@ function achievementsHtml(characterId, achievements, progress, editable, session
     ${field('notes', 'Notes', achievement.notes, { textarea: true, max: 1000 })}
     <button class="button">Save achievement</button></form>`;
   const cards = achievements.map(a => `<article class="panel"><h3>${esc(a.name)}</h3><p>${esc(a.scope)} · Updated ${stamp(a.updated)} UTC</p>${a.notes ? `<p class="preserve">${esc(a.notes)}</p>` : ''}${editable ? `<details><summary>Edit achievement</summary>${form(a, `${base}/${a.id}/edit`)}</details><form method="post" action="${base}/${a.id}/delete">${csrf(session)}<button class="text-button">Remove achievement</button></form>` : ''}</article>`).join('');
-  return `<section id="achievements"><div class="section-title"><div><span class="eyebrow">YOUR JOURNEY</span><h2>Achievements</h2></div></div>${trialProgressHtml(characterId, progress, editable, session)}<p class="muted">Manually entered and unverified. Scope is reported by the player; entries follow this character's privacy setting and are not proof of completion.</p><div class="details-grid">${cards || notice('No achievements added yet.')}</div>${editable ? `<details class="panel"><summary>Add achievement</summary>${form({}, base)}</details>` : ''}</section>`;
-}
-function showcasesHtml(characterId, entries, editable, session) {
-  return ['crafting', 'collection'].map(kind => {
-    const label = kind === 'crafting' ? 'Crafting' : 'Collections';
-    const item = kind === 'crafting' ? 'crafting entry' : 'collection entry';
-    const base = `/characters/${characterId}/showcases/${kind}`;
-    const form = (entry, action) => `<form method="post" action="${action}" class="form-grid">${csrf(session)}
-      ${field('name', 'Name', entry.name, { required: true })}
-      ${select('scope', 'Reported scope', ['Unknown', 'Account-wide', 'Character-specific'], entry.scope || 'Unknown')}
-      ${field('notes', 'Progress or notes', entry.notes, { textarea: true, max: 1000 })}
-      <button class="button">Save ${item}</button></form>`;
-    const cards = entries.filter(entry => entry.kind === kind).map(entry => `<article class="panel"><h3>${esc(entry.name)}</h3><p>${esc(entry.scope)} · Updated ${stamp(entry.updated)} UTC</p>${entry.notes ? `<p class="preserve">${esc(entry.notes)}</p>` : ''}${editable ? `<details><summary>Edit ${item}</summary>${form(entry, `${base}/${entry.id}/edit`)}</details><form method="post" action="${base}/${entry.id}/delete">${csrf(session)}<button class="text-button">Remove ${item}</button></form>` : ''}</article>`).join('');
-    return `<section><div class="section-title"><div><span class="eyebrow">YOUR JOURNEY</span><h2>${label}</h2></div></div><p class="muted">Manually entered and unverified. Reported scope may be account-wide; entries follow this character's privacy setting and are not proof of ownership or progress.</p><div class="details-grid">${cards || notice(`No ${item} added yet.`)}</div>${editable ? `<details class="panel"><summary>Add ${item}</summary>${form({}, base)}</details>` : ''}</section>`;
-  }).join('');
+  return `<section id="achievements"><div class="section-title"><div><span class="eyebrow">YOUR JOURNEY</span><h2>Achievements</h2></div></div>${trialProgressHtml(characterId, progress, editable, session, custom)}<p class="muted">Manually entered and unverified. Scope is reported by the player; entries follow this character's privacy setting and are not proof of completion.</p><div class="details-grid">${cards || notice('No achievements added yet.')}</div>${editable ? `<details class="panel"><summary>Add achievement</summary>${form({}, base)}</details>` : ''}</section>`;
 }
 function guildBookmarkForm(guildId, saved, session) {
   return `<form method="post" action="/guild-bookmarks/${guildId}/${saved ? 'remove' : 'add'}">${csrf(session)}<button class="button secondary">${saved ? 'Remove bookmark' : 'Bookmark guild'}</button></form>`;
@@ -552,6 +550,13 @@ export default {
         const events = await env.DB.prepare("SELECT e.id,e.name,e.featured,g.is_public,'event' AS type FROM guild_events e JOIN guilds g ON g.id=e.guild_id WHERE e.name LIKE ? ESCAPE '\\' ORDER BY e.name LIMIT 100").bind(like).all();
         const discords = await env.DB.prepare("SELECT id,name,featured,is_public,'discord' AS type FROM discord_communities WHERE name LIKE ? ESCAPE '\\' ORDER BY name LIMIT 100").bind(like).all();
         return response('Featured listings', featuredAdminView([...guilds.results, ...events.results, ...discords.results], session, q), session);
+      }
+      if (method === 'GET' && path === '/admin/achievement-catalog') {
+        if (!session?.can_manage_users) return errorResponse(404, 'Page not found.', session);
+        const group = url.searchParams.get('group') || '';
+        const characterId = url.searchParams.get('character') || '';
+        if (!['Trials', 'Arenas', 'Dungeons'].includes(group) || (characterId && !/^[a-f0-9-]{36}$/.test(characterId))) return errorResponse(400, 'Invalid entry request.', session);
+        return response('Add achievement entry', achievementCatalogForm(group, characterId, session), session);
       }
       if (method === 'GET' && path === '/moderation') {
         if (!session?.is_moderator) return errorResponse(404, 'Page not found.', session);
@@ -756,8 +761,8 @@ export default {
           const equipment = await env.DB.prepare('SELECT * FROM equipment WHERE character_id = ? AND build_id IS NULL').bind(c.id).all();
           const achievements = await env.DB.prepare('SELECT * FROM achievements WHERE character_id = ? ORDER BY updated DESC, id').bind(c.id).all();
           const progress = await env.DB.prepare('SELECT completed FROM character_trial_progress WHERE character_id = ?').bind(c.id).first();
-          const showcases = await env.DB.prepare('SELECT * FROM character_showcases WHERE character_id = ? ORDER BY updated DESC, id').bind(c.id).all();
-          return response(c.name, `<a class="back" href="/characters">← All characters</a>${pageTitle(`${c.platform} / ${c.region} · ${c.is_public ? 'PUBLIC' : 'PRIVATE'}`, c.name, `${c.account_name} · ${c.race} · ${c.class} · ${c.alliance}`)}<div class="meta">${esc(c.title)} · Level ${c.level} · ${c.champion_points} CP · Mundus: ${esc(c.mundus)} · Self-reported${c.discord ? ` · Discord: ${esc(c.discord)}` : ''}</div>${owner ? `<div class="actions"><a class="button secondary" href="/characters/${c.id}/edit">Edit profile</a><a class="button" href="/characters/${c.id}/builds/new">Create build</a></div>` : `<div class="actions">${session ? `<a class="button secondary" href="/compare?character=${c.id}">Compare with my character</a>` : '<a class="button secondary" href="/login">Sign in to compare</a>'}<a class="button secondary" href="/messages/compose?character=${c.id}">Send player a message</a></div>`}${equipmentHtml(c, null, equipment.results, owner, session)}${achievementsHtml(c.id, achievements.results, progress, owner, session)}${showcasesHtml(c.id, showcases.results, owner, session)}<section><div class="section-title"><div><span class="eyebrow">WAYS TO PLAY</span><h2>Builds</h2></div></div><div class="profile-list">${buildCards || notice('No builds added yet.')}</div></section>`, session);
+          const custom = await env.DB.prepare('SELECT id,category,name,details FROM achievement_catalog ORDER BY created,id').bind().all();
+          return response(c.name, `<a class="back" href="/characters">← All characters</a>${pageTitle(`${c.platform} / ${c.region} · ${c.is_public ? 'PUBLIC' : 'PRIVATE'}`, c.name, `${c.account_name} · ${c.race} · ${c.class} · ${c.alliance}`)}<div class="meta">${esc(c.title)} · Level ${c.level} · ${c.champion_points} CP · Mundus: ${esc(c.mundus)} · Self-reported${c.discord ? ` · Discord: ${esc(c.discord)}` : ''}</div>${owner ? `<div class="actions"><a class="button secondary" href="/characters/${c.id}/edit">Edit profile</a><a class="button" href="/characters/${c.id}/builds/new">Create build</a></div>` : `<div class="actions">${session ? `<a class="button secondary" href="/compare?character=${c.id}">Compare with my character</a>` : '<a class="button secondary" href="/login">Sign in to compare</a>'}<a class="button secondary" href="/messages/compose?character=${c.id}">Send player a message</a></div>`}${equipmentHtml(c, null, equipment.results, owner, session)}${achievementsHtml(c.id, achievements.results, progress, owner, session, custom.results)}<section><div class="section-title"><div><span class="eyebrow">WAYS TO PLAY</span><h2>Builds</h2></div></div><div class="profile-list">${buildCards || notice('No builds added yet.')}</div></section>`, session);
         }
         if (method === 'GET' && tail === 'edit' && session && c.owner_id === session.id) return response('Edit character', `${pageTitle('TAMRIEL ARMORY', 'Edit character.', c.name)}${holdNotice(await env.DB.prepare("SELECT reason FROM moderation_holds WHERE content_type='character' AND content_id=? AND subject_id=? AND released IS NULL").bind(c.id, session.id).first())}${await characterForm(env, c, session, `/characters/${c.id}/edit`)}`, session);
         if (method === 'GET' && tail === 'builds/new' && session && c.owner_id === session.id) return response('Create build', `${pageTitle('TAMRIEL ARMORY', 'Create build.', c.name)}${buildForm({}, session, `/characters/${c.id}/builds/new`)}`, session);
@@ -855,7 +860,7 @@ export default {
         if (!request.headers.get('Content-Type')?.startsWith('application/x-www-form-urlencoded')) return errorResponse(415, 'Unsupported request.', session);
         const params = await bodyParams(request);
 
-        if (['/register', '/login', '/recover', '/account/recovery', '/admin/access', '/admin/featured'].includes(path) || path.startsWith('/moderation/holds/') || path.startsWith('/account/two-factor/')) {
+        if (['/register', '/login', '/recover', '/account/recovery', '/admin/access', '/admin/featured', '/admin/achievement-catalog'].includes(path) || path.startsWith('/moderation/holds/') || path.startsWith('/account/two-factor/')) {
           const window = Math.floor(Date.now() / 900000);
           const ip = request.headers.get('CF-Connecting-IP') || 'unknown';
           const bucket = await sha256(`${window}:${ip}`);
@@ -1026,6 +1031,26 @@ export default {
             .bind(featured, session.id, new Date().toISOString(), id, session.id, actor.password_hash, session.csrf, Date.now()).run();
           if (!result.meta.changes) return errorResponse(404, 'Listing not found or action unavailable.', session);
           return redirect('/admin/featured');
+        }
+        if (path === '/admin/achievement-catalog') {
+          if (!session.can_manage_users) return errorResponse(404, 'Page not found.', session);
+          const group = choice(params, 'group', ['Trials', 'Arenas', 'Dungeons']), name = required(params, 'name', 120);
+          const characterId = optional(params, 'character', 36);
+          if (characterId && !/^[a-f0-9-]{36}$/.test(characterId)) return errorResponse(400, 'Invalid entry request.', session);
+          const details = group === 'Trials'
+            ? [optional(params, 'partial_1'), optional(params, 'partial_2'), optional(params, 'hard_mode'), optional(params, 'trifecta'), null]
+            : group === 'Arenas' ? [null, null, null, optional(params, 'trifecta'), 'No-death'] : [null, null, null, required(params, 'trifecta')];
+          if (trialProgressGroups.find(item => item[0] === group)[1].some(row => row[1].toLowerCase() === name.toLowerCase())) return errorResponse(400, 'That activity already exists.', session);
+          const actor = await env.DB.prepare('SELECT password_hash FROM users WHERE id=?').bind(session.id).first();
+          if (!actor || !(await verifyPassword(required(params, 'password', 128), actor.password_hash))) return errorResponse(400, 'Invalid password.', session);
+          const result = await env.DB.prepare(`INSERT INTO achievement_catalog (id,category,name,details,created_by,created)
+            SELECT ?,?,?,?,?,? WHERE EXISTS (SELECT 1 FROM staff_access a JOIN users u ON u.id=a.user_id JOIN sessions x ON x.user_id=a.user_id
+              WHERE a.user_id=? AND u.password_hash=? AND x.csrf=? AND x.expires>?
+              AND (a.rank='owner' OR (a.rank='administrator' AND a.manage_users=1)))
+            AND NOT EXISTS (SELECT 1 FROM achievement_catalog WHERE category=? AND name=? COLLATE NOCASE)`)
+            .bind(`custom-${crypto.randomUUID()}`, group, name, JSON.stringify(details), session.id, new Date().toISOString(), session.id, actor.password_hash, session.csrf, Date.now(), group, name).run();
+          if (!result.meta.changes) return errorResponse(400, 'Entry already exists or action unavailable.', session);
+          return redirect(characterId ? `/characters/${characterId}#achievements` : '/admin');
         }
         if (path === '/account/recovery') {
           const password = required(params, 'password', 128);
@@ -1210,7 +1235,9 @@ export default {
           const c = await env.DB.prepare('SELECT id, owner_id FROM characters WHERE id = ?').bind(progressAction[1]).first();
           if (!c || c.owner_id !== session.id) return errorResponse(404, 'Character not found.', session);
           const selected = params.getAll('completed');
-          if (params.get('progress_form') !== '1' || selected.length > trialProgressKeys.size || selected.some(key => !trialProgressKeys.has(key)) || new Set(selected).size !== selected.length) throw new InputError('Invalid achievement progress.');
+          const custom = await env.DB.prepare('SELECT id,category,name,details FROM achievement_catalog ORDER BY created,id').bind().all();
+          const keys = progressKeys(progressGroups(custom.results));
+          if (params.get('progress_form') !== '1' || selected.length > keys.size || selected.some(key => !keys.has(key)) || new Set(selected).size !== selected.length) throw new InputError('Invalid achievement progress.');
           await env.DB.prepare(`INSERT INTO character_trial_progress (character_id, completed, updated) VALUES (?, ?, ?)
             ON CONFLICT(character_id) DO UPDATE SET completed=excluded.completed, updated=excluded.updated`).bind(c.id, JSON.stringify(selected), new Date().toISOString()).run();
           return redirect(`/characters/${c.id}#achievements`);
