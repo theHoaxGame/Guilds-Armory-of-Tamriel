@@ -30,7 +30,11 @@ Rules:
 
 ### Original platform assets
 
-Required before public beta:
+The decorative `public/original/realm.svg` scene is original to this project and
+is bundled under `dist/assets/original/realm.svg` for Pages. It depicts a generic
+fantasy landscape, not an ESO asset.
+
+Still needed for a more complete presentation:
 
 - Tamriel Guilds wordmark and icon.
 - Tamriel Armory wordmark and icon.

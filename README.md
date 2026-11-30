@@ -160,7 +160,8 @@ user-verified game snapshots.
 
 ## Visual assets
 
-The site uses original CSS styling rather than third-party artwork. The supplied
+The site uses original CSS styling and a purpose-created decorative SVG scene
+rather than third-party artwork. The supplied
 2025 ESO Brand Guide describes presentation rules but does not itself establish
 permission for this site's use. ESO's
 [community page](https://www.elderscrollsonline.com/en-us/community) offers

@@ -66,6 +66,10 @@ test('unverified art is not served and credits are public', async t => {
   assert.equal(keyArt.status, 404);
   const communityArt = await fetch(origin + '/assets/eso/ESO_Community_Group.png');
   assert.equal(communityArt.status, 404);
+  const originalArt = await fetch(origin + '/assets/original/realm.svg');
+  assert.equal(originalArt.status, 200);
+  assert.match(originalArt.headers.get('content-type'), /image\/svg\+xml/);
+  assert.match(await originalArt.text(), /<svg/);
   assert.equal((await fetch(origin + '/assets/eso/SECRET.txt')).status, 404);
 });
 

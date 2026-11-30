@@ -589,6 +589,10 @@ function createApp(db, config = {}) {
         db.prepare('SELECT 1').get();
         return res.end(JSON.stringify({ status: 'ok', database: 'ready' }));
       }
+      if (req.method === 'GET' && p === '/assets/original/realm.svg') {
+        res.writeHead(200, { 'Content-Type': 'image/svg+xml', 'Cache-Control': 'public, max-age=86400', 'X-Content-Type-Options': 'nosniff', 'Content-Security-Policy': "default-src 'none'; sandbox" });
+        return res.end(fs.readFileSync(path.join(__dirname, 'public', 'original', 'realm.svg')));
+      }
       if (req.method === 'GET' && p.startsWith('/assets/eso/')) {
         return send(res, 404, notice('Asset not found.'), session);
       }
