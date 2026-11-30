@@ -63,9 +63,10 @@ patch notes before balancing, set, skill or update-sensitive data is published.
 
 ## Explicitly not yet implemented
 
-- Guild application and recruitment workflows (basic guild profiles and directory exist).
+- Guild officer permissions and advanced recruitment workflows (basic guild
+  profiles, directory and private owner-reviewed applications exist).
 - Player recruitment cards.
-- Guild applications and recruitment dashboards.
+- Officer recruitment dashboards and notifications.
 - Events and event registration.
 - Group finder, waitlists and role selection.
 - Guild rankings and leaderboards.

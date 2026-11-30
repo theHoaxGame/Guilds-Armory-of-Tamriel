@@ -85,7 +85,16 @@ function openDatabase(filename) {
       guild_id TEXT NOT NULL REFERENCES guilds(id) ON DELETE CASCADE,
       focus TEXT NOT NULL,
       PRIMARY KEY (guild_id, focus)
-    );`);
+    );
+    CREATE TABLE IF NOT EXISTS guild_applications (
+      id TEXT PRIMARY KEY, guild_id TEXT NOT NULL REFERENCES guilds(id) ON DELETE CASCADE,
+      applicant_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+      message TEXT NOT NULL, status TEXT NOT NULL CHECK (status IN ('Pending', 'Accepted', 'Declined', 'Withdrawn')),
+      created TEXT NOT NULL, updated TEXT NOT NULL, UNIQUE (guild_id, applicant_id)
+    );
+    CREATE INDEX IF NOT EXISTS guild_applications_guild ON guild_applications(guild_id, status);
+    CREATE INDEX IF NOT EXISTS guild_applications_applicant ON guild_applications(applicant_id);
+    `);
   const characterColumns = [
     ['title', 'TEXT NOT NULL DEFAULT ""'], ['level', 'INTEGER NOT NULL DEFAULT 50'],
     ['champion_points', 'INTEGER NOT NULL DEFAULT 0'], ['mundus', 'TEXT NOT NULL DEFAULT ""'],
@@ -119,7 +128,7 @@ function digest(value) { return crypto.createHash('sha256').update(value).digest
 function esc(value) { return String(value ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]); }
 function field(name, label, value = '', opts = {}) {
   return `<label>${esc(label)}${opts.textarea
-    ? `<textarea name="${name}" maxlength="${opts.max || 4000}" rows="4">${esc(value)}</textarea>`
+    ? `<textarea name="${name}" maxlength="${opts.max || 4000}" rows="4" ${opts.required ? 'required' : ''}>${esc(value)}</textarea>`
     : `<input name="${name}" value="${esc(value)}" maxlength="${opts.max || 120}" ${opts.required ? 'required' : ''} ${opts.type ? `type="${opts.type}"` : ''}>`}</label>`;
 }
 function select(name, label, options, value, blank = false) {
@@ -128,7 +137,7 @@ function select(name, label, options, value, blank = false) {
 function csrf(session) { return `<input type="hidden" name="csrf" value="${esc(session.csrf)}">`; }
 function layout(title, body, session) {
   return `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>${esc(title)} · Tamriel Armory</title><link rel="stylesheet" href="/style.css"></head><body>
-  <header class="topbar"><a class="brand" href="/">✦ <span>TAMRIEL <b>COMMUNITY</b></span></a><nav aria-label="Main navigation"><a href="/characters">Armory</a><a href="/guilds">Guilds</a>${session ? '<a href="/dashboard">My armory</a><a href="/guild-dashboard">Guild tools</a>' : '<a href="/login">Sign in</a><a class="nav-button" href="/register">Join</a>'}</nav></header>
+  <header class="topbar"><a class="brand" href="/">✦ <span>TAMRIEL <b>COMMUNITY</b></span></a><nav aria-label="Main navigation"><a href="/characters">Armory</a><a href="/guilds">Guilds</a>${session ? '<a href="/applications">Applications</a><a href="/recruitment">Recruitment</a><a href="/dashboard">My armory</a><a href="/guild-dashboard">Guild tools</a>' : '<a href="/login">Sign in</a><a class="nav-button" href="/register">Join</a>'}</nav></header>
   <main>${body}</main><footer><span>✦ TAMRIEL ARMORY</span><p>An independent community project. Not affiliated with or endorsed by ZeniMax Online Studios or Bethesda. All profiles are self-reported.</p><p><a href="/guidelines">Community guidelines</a> · <a href="/art-credits">Art credits</a></p></footer></body></html>`;
 }
 function notice(text) { return `<p class="notice">${esc(text)}</p>`; }
@@ -382,6 +391,22 @@ function createApp(db, config = {}) {
         return send(res, 200, `${pageTitle('TAMRIEL GUILDS', 'Find your community.', 'Search guild profiles submitted by their owners and recruiters.')}<form class="filters panel" method="get">${field('q', 'Guild name', q)}${select('platform', 'Platform', guildPlatforms, platform, true)}${select('region', 'Region', serverRegions, region, true)}${select('alliance', 'Alliance', alliances, alliance, true)}${select('focus', 'Guild focus', guildFocuses, focus, true)}${select('recruitment', 'Recruitment', ['Open', 'Limited', 'Closed'], recruitment, true)}<label class="check"><input type="checkbox" name="beginner" value="1" ${beginner ? 'checked' : ''}> Beginner friendly</label><button class="button">Search guilds</button></form><div class="section-title"><h2>Guilds</h2><p>Showing up to 100 community-submitted listings</p></div><div class="guild-list">${cards || notice('No public guilds match this search. Create the first listing if you lead or recruit for a guild.')}</div><div class="actions">${session ? '<a class="button" href="/guilds/new">Add a guild</a>' : '<a class="button" href="/register">Create an account to add a guild</a>'}</div>`, session);
       }
       if (req.method === 'GET' && p === '/guilds/new' && session) return send(res, 200, `${pageTitle('TAMRIEL GUILDS', 'Add your guild.', 'Create a public, community-submitted guild profile.')}${guildForm({}, session, '/guilds/new')}`, session);
+      if (req.method === 'GET' && p === '/applications' && session) {
+        const applications = db.prepare(`SELECT a.*, g.name AS guild_name FROM guild_applications a
+          JOIN guilds g ON g.id = a.guild_id WHERE a.applicant_id = ? ORDER BY a.updated DESC`).all(session.id);
+        const guilds = db.prepare(`SELECT id, name FROM guilds WHERE is_public = 1 AND recruitment != 'Closed'
+          AND owner_id != ? ORDER BY name`).all(session.id);
+        const cards = applications.map(a => `<article class="panel"><h3>${esc(a.guild_name)}</h3><p>Status: ${esc(a.status)} · Updated ${stamp(a.updated)}</p><p class="preserve">${esc(a.message)}</p>${a.status === 'Pending' ? `<form method="post" action="/applications/${a.id}/withdraw">${csrf(session)}<button class="button secondary">Withdraw</button></form>` : ''}</article>`).join('');
+        const form = guilds.length ? `<form class="panel form-grid" method="post" action="/applications">${csrf(session)}<label>Guild<select name="guild_id">${guilds.map(g => `<option value="${esc(g.id)}">${esc(g.name)}</option>`).join('')}</select></label>${field('message', 'Application message', '', { textarea: true, required: true, max: 2000 })}<p class="muted full">Shared privately with the guild listing owner. Avoid sensitive personal information. Submitted applications cannot be edited; withdraw and apply again if needed.</p><button class="button">Submit application</button></form>` : notice('No public guilds are currently accepting applications.');
+        return send(res, 200, `${pageTitle('TAMRIEL GUILDS', 'My applications.', 'Apply to a public guild and check your application status.')}<div class="details-grid">${cards || notice('No applications yet.')}</div><h2>Apply to a guild</h2>${form}`, session);
+      }
+      if (req.method === 'GET' && p === '/recruitment' && session) {
+        const applications = db.prepare(`SELECT a.*, g.name AS guild_name, u.username FROM guild_applications a
+          JOIN guilds g ON g.id = a.guild_id JOIN users u ON u.id = a.applicant_id
+          WHERE g.owner_id = ? ORDER BY a.updated DESC`).all(session.id);
+        const cards = applications.map(a => `<article class="panel"><h3>${esc(a.guild_name)} · ${esc(a.username)}</h3><p>Status: ${esc(a.status)} · Updated ${stamp(a.updated)}</p><p class="preserve">${esc(a.message)}</p>${a.status === 'Pending' ? `<form method="post" action="/applications/${a.id}/decision" class="actions">${csrf(session)}<button class="button" name="decision" value="Accepted">Accept</button><button class="button secondary" name="decision" value="Declined">Decline</button></form>` : ''}</article>`).join('');
+        return send(res, 200, `${pageTitle('GUILD MANAGEMENT', 'Recruitment.', 'Only the listing owner can review applications. Decisions do not add players in ESO.')}<div class="details-grid">${cards || notice('No applications for your guilds.')}</div>`, session);
+      }
       if (req.method === 'GET' && p === '/guild-dashboard' && session) {
         const guilds = db.prepare('SELECT * FROM guilds WHERE owner_id = ? ORDER BY name COLLATE NOCASE').all(session.id);
         const cards = guilds.map(g => `<a class="guild-card" href="/guilds/${g.id}" style="--guild-accent:${esc(g.accent)}"><div class="guild-emblem">${esc(g.name[0].toUpperCase())}</div><div><h3>${esc(g.name)}</h3><p>${esc(g.platform)} · ${esc(g.region)} · ${g.is_public ? 'Public' : 'Private'}</p></div><b>↗</b></a>`).join('');
@@ -475,6 +500,30 @@ function createApp(db, config = {}) {
           const token = (req.headers.cookie || '').split(';').map(x => x.trim()).find(x => x.startsWith('armory_session=')).slice('armory_session='.length);
           db.prepare('DELETE FROM sessions WHERE token_hash = ?').run(digest(token));
           return redirect(res, '/', cookie('', 0));
+        }
+        if (p === '/applications') {
+          const guildId = requireText(data, 'guild_id', 64), message = requireText(data, 'message', 2000);
+          const now = new Date().toISOString();
+          const result = db.prepare(`INSERT INTO guild_applications (id, guild_id, applicant_id, message, status, created, updated)
+            SELECT ?, id, ?, ?, 'Pending', ?, ? FROM guilds
+            WHERE id = ? AND is_public = 1 AND recruitment != 'Closed' AND owner_id != ?
+            ON CONFLICT(guild_id, applicant_id) DO UPDATE SET message=excluded.message, status='Pending',
+              created=excluded.created, updated=excluded.updated WHERE guild_applications.status='Withdrawn'`)
+            .run(crypto.randomUUID(), session.id, message, now, now, guildId, session.id);
+          if (!result.changes) return send(res, 400, notice('Guild is unavailable or you already have an application.'), session);
+          return redirect(res, '/applications');
+        }
+        const applicationAction = p.match(/^\/applications\/([a-f0-9-]+)\/(withdraw|decision)$/);
+        if (applicationAction) {
+          const [, id, action] = applicationAction, now = new Date().toISOString();
+          const result = action === 'withdraw'
+            ? db.prepare(`UPDATE guild_applications SET status='Withdrawn', updated=?
+                WHERE id=? AND applicant_id=? AND status='Pending'`).run(now, id, session.id)
+            : db.prepare(`UPDATE guild_applications SET status=?, updated=?
+                WHERE id=? AND status='Pending' AND guild_id IN (SELECT id FROM guilds WHERE owner_id=?)`)
+              .run(choice(data, 'decision', ['Accepted', 'Declined']), now, id, session.id);
+          if (!result.changes) return send(res, 404, notice('Application not found or no longer pending.'), session);
+          return redirect(res, action === 'withdraw' ? '/applications' : '/recruitment');
         }
         if (p === '/account') { db.prepare('UPDATE users SET discord = ? WHERE id = ?').run(optionalText(data, 'discord'), session.id); return redirect(res, '/dashboard'); }
         if (p === '/guilds/new' || p.match(/^\/guilds\/[a-f0-9-]+\/edit$/)) {

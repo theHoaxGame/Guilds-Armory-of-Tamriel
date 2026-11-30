@@ -53,7 +53,10 @@ in-game completion time. There is no achievement catalog or importer.
 
 Guild advertisements, a Discord directory, guild house instructions,
 messaging, crafting, collections, comparison and leaderboards remain incomplete.
-Guild listings exist, but applications and recruitment workflows do not.
+Guild listings support private applications: signed-in users can submit or
+withdraw a pending application, and listing owners can accept or decline it.
+Decisions do not change in-game membership. Officer roles, notifications and
+other recruitment workflows are not implemented.
 A proposed PC/Mac add-on would
 export on demand (potentially by QR code or copy/paste) and require user review
 before publication; feasibility and rights have not been established.

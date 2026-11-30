@@ -64,19 +64,66 @@ async function exerciseAchievements(request, region) {
   assert.equal((await post(`${profile}/equipment`, { csrf: token, slot: 'Front off hand', name: 'Shield' }, owner.cookie)).status, 303);
 }
 
-test('local achievement showcase respects ownership and privacy', async t => {
+async function exerciseRecruitment(request) {
+  async function get(url, cookie = '') {
+    const r = await request(url, { headers: { cookie } });
+    return { status: r.status, text: await r.text() };
+  }
+  async function post(url, data, cookie = '') {
+    const r = await request(url, { method: 'POST', headers: { cookie, 'content-type': 'application/x-www-form-urlencoded' }, body: new URLSearchParams(data), redirect: 'manual' });
+    return { status: r.status, location: r.headers.get('location'), cookie: r.headers.get('set-cookie')?.split(';')[0] };
+  }
+  const accounts = [];
+  for (const username of ['recruiter', 'applicant', 'outsider']) {
+    const account = await post('/register', { username, password: 'a secure password' });
+    const page = await get('/dashboard', account.cookie);
+    accounts.push({ cookie: account.cookie, csrf: page.text.match(/name="csrf" value="([^"]+)"/)[1] });
+  }
+  const [owner, applicant, outsider] = accounts;
+  const guildData = { csrf: owner.csrf, name: 'Recruiting guild', platform: 'PC/Mac', region: 'North America', alliance: 'Aldmeri Dominion', activity: 'Active', recruitment: 'Open', language: 'English', is_public: '1' };
+  const guild = await post('/guilds/new', guildData, owner.cookie);
+  assert.equal(guild.status, 303);
+  const guildId = guild.location.split('/').pop();
+  assert.equal((await get('/applications')).status, 404);
+  const data = { csrf: applicant.csrf, guild_id: guildId, message: '<Private application>' };
+  assert.equal((await post('/applications', { ...data, csrf: 'bad' }, applicant.cookie)).status, 403);
+  assert.equal((await post('/applications', { ...data, csrf: owner.csrf }, owner.cookie)).status, 400);
+  assert.equal((await post('/applications', data, applicant.cookie)).status, 303);
+  assert.equal((await post('/applications', data, applicant.cookie)).status, 400);
+  const mine = await get('/applications', applicant.cookie);
+  assert.match(mine.text, /&lt;Private application&gt;/);
+  const applicationId = mine.text.match(/\/applications\/([a-f0-9-]+)\/withdraw/)[1];
+  assert.doesNotMatch((await get('/applications', outsider.cookie)).text, /Private application/);
+  assert.doesNotMatch((await get('/recruitment', outsider.cookie)).text, /Private application/);
+  assert.match((await get('/recruitment', owner.cookie)).text, /&lt;Private application&gt;/);
+  assert.equal((await post(`/applications/${applicationId}/decision`, { csrf: outsider.csrf, decision: 'Accepted' }, outsider.cookie)).status, 404);
+  assert.equal((await post(`/applications/${applicationId}/withdraw`, { csrf: outsider.csrf }, outsider.cookie)).status, 404);
+  assert.equal((await post(`/applications/${applicationId}/withdraw`, { csrf: applicant.csrf }, applicant.cookie)).status, 303);
+  assert.match((await get('/recruitment', owner.cookie)).text, /Withdrawn/);
+  assert.equal((await post('/applications', { ...data, message: 'Reapplied' }, applicant.cookie)).status, 303);
+  assert.equal((await post(`/applications/${applicationId}/decision`, { csrf: owner.csrf, decision: 'Accepted' }, owner.cookie)).status, 303);
+  assert.match((await get('/applications', applicant.cookie)).text, /Accepted/);
+  assert.equal((await post(`/applications/${applicationId}/withdraw`, { csrf: applicant.csrf }, applicant.cookie)).status, 404);
+  assert.equal((await post(`${guild.location}/edit`, { ...guildData, recruitment: 'Closed' }, owner.cookie)).status, 303);
+  assert.equal((await post('/applications', { ...data, csrf: outsider.csrf }, outsider.cookie)).status, 400);
+}
+
+test('local achievement and recruitment workflows enforce privacy and ownership', async t => {
   const db = openDatabase(':memory:');
   const server = http.createServer(createApp(db));
   await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
   t.after(() => { server.close(); db.close(); });
   const origin = `http://127.0.0.1:${server.address().port}`;
-  await exerciseAchievements((path, options) => fetch(origin + path, options), 'NA');
+  const request = (path, options) => fetch(origin + path, options);
+  await exerciseAchievements(request, 'NA');
+  await exerciseRecruitment(request);
 });
 
-test('Pages Worker achievement showcase respects ownership and privacy', async t => {
+test('Pages Worker achievement and recruitment workflows enforce privacy and ownership', async t => {
   const db = new DatabaseSync(':memory:');
   db.exec(fs.readFileSync(path.join(__dirname, 'migrations', '0001_initial.sql'), 'utf8'));
   db.exec(fs.readFileSync(path.join(__dirname, 'migrations', '0002_achievements.sql'), 'utf8'));
+  db.exec(fs.readFileSync(path.join(__dirname, 'migrations', '0003_guild_applications.sql'), 'utf8'));
   t.after(() => db.close());
   const env = {
     DB: {
@@ -86,7 +133,7 @@ test('Pages Worker achievement showcase respects ownership and privacy', async t
             return {
               async first() { return db.prepare(sql).get(...args) || null; },
               async all() { return { results: db.prepare(sql).all(...args) }; },
-              async run() { return db.prepare(sql).run(...args); }
+              async run() { return { meta: db.prepare(sql).run(...args) }; }
             };
           }
         };
@@ -107,6 +154,7 @@ test('Pages Worker achievement showcase respects ownership and privacy', async t
   const worker = (await import(`data:text/javascript;base64,${Buffer.from(source).toString('base64')}`)).default;
   const request = (url, options) => worker.fetch(new Request(`https://example.test${url}`, options), env);
   await exerciseAchievements(request, 'North America');
+  await exerciseRecruitment(request);
 
   const registration = await request('/register', { method: 'POST', headers: { 'content-type': 'application/x-www-form-urlencoded' }, body: new URLSearchParams({ username: 'guildowner', password: 'a secure password' }) });
   const cookie = registration.headers.get('set-cookie').split(';')[0];
