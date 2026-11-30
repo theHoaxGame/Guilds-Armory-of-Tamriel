@@ -1,0 +1,440 @@
+const platforms = ['PC/Mac', 'Xbox', 'PlayStation'];
+const regions = ['North America', 'Europe'];
+const alliances = ['Aldmeri Dominion', 'Daggerfall Covenant', 'Ebonheart Pact'];
+const classes = ['Arcanist', 'Dragonknight', 'Necromancer', 'Nightblade', 'Sorcerer', 'Templar', 'Warden'];
+const races = ['Altmer', 'Argonian', 'Bosmer', 'Breton', 'Dunmer', 'Imperial', 'Khajiit', 'Nord', 'Orc', 'Redguard'];
+const guildPlatforms = ['PC/Mac', 'Xbox', 'PlayStation'];
+const activities = ['Low', 'Moderate', 'Active', 'Very Active'];
+const recruitment = ['Open', 'Limited', 'Closed'];
+const guildFocuses = ['PvE', 'PvP', 'Trials', 'Dungeons', 'Housing', 'Trading', 'Crafting', 'Social', 'Roleplaying', 'Antiquities', 'Achievement Hunting', 'Fishing', 'New Player Friendly', 'Casual', 'Hardcore / Competitive'];
+const buildCategories = ['Trial DPS', 'Dungeon DPS', 'Solo PvE', 'Tank', 'Healer', 'PvP', 'Battlegrounds', 'Cyrodiil', 'Infinite Archive', 'Overland'];
+const equipmentSlots = ['Head', 'Shoulders', 'Chest', 'Hands', 'Waist', 'Legs', 'Feet', 'Neck', 'Ring 1', 'Ring 2', 'Front main hand', 'Front off hand', 'Back main hand', 'Back off hand'];
+
+const esc = value => String(value ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
+const stamp = value => esc(String(value || '').replace('T', ' ').slice(0, 16));
+const pageTitle = (kicker, title, description) => `<div class="page-heading"><span class="eyebrow">${esc(kicker)}</span><h1>${esc(title)}</h1><p>${esc(description)}</p></div>`;
+const notice = text => `<p class="notice">${esc(text)}</p>`;
+
+function field(name, label, value = '', options = {}) {
+  return `<label>${esc(label)}${options.textarea
+    ? `<textarea name="${name}" maxlength="${options.max || 4000}" rows="4">${esc(value)}</textarea>`
+    : `<input name="${name}" value="${esc(value)}" maxlength="${options.max || 120}" ${options.required ? 'required' : ''} ${options.type ? `type="${options.type}"` : ''}>`}</label>`;
+}
+function select(name, label, values, value = '', blank = false) {
+  return `<label>${esc(label)}<select name="${name}">${blank ? '<option value="">All</option>' : ''}${values.map(v => `<option value="${esc(v)}" ${v === value ? 'selected' : ''}>${esc(v)}</option>`).join('')}</select></label>`;
+}
+function csrf(session) { return `<input type="hidden" name="csrf" value="${esc(session.csrf)}">`; }
+
+function layout(title, body, session) {
+  return `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><meta name="theme-color" content="#101413"><title>${esc(title)} · Tamriel Community</title><link rel="stylesheet" href="/style.css"></head><body>
+  <header class="topbar"><a class="brand" href="/">✦ <span>TAMRIEL <b>COMMUNITY</b></span></a><nav aria-label="Main navigation"><a href="/characters">Armory</a><a href="/guilds">Guilds</a>${session ? '<a href="/dashboard">My account</a>' : '<a href="/login">Sign in</a><a class="nav-button" href="/register">Join</a>'}</nav></header>
+  <main>${body}</main><footer><span>✦ TAMRIEL COMMUNITY</span><p>An independent community project. Not affiliated with or endorsed by ZeniMax Online Studios or Bethesda. Profiles and guild listings are user-submitted.</p><p><a href="/guidelines">Community guidelines</a> · <a href="/art-credits">Art credits</a></p></footer></body></html>`;
+}
+
+async function sha256(value) {
+  const bytes = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(value));
+  return [...new Uint8Array(bytes)].map(b => b.toString(16).padStart(2, '0')).join('');
+}
+function randomHex(bytes = 32) {
+  return [...crypto.getRandomValues(new Uint8Array(bytes))].map(b => b.toString(16).padStart(2, '0')).join('');
+}
+async function hashPassword(password) {
+  const salt = randomHex(16);
+  const key = await crypto.subtle.importKey('raw', new TextEncoder().encode(password), 'PBKDF2', false, ['deriveBits']);
+  const bits = await crypto.subtle.deriveBits({ name: 'PBKDF2', salt: new TextEncoder().encode(salt), iterations: 100000, hash: 'SHA-256' }, key, 256);
+  const digest = btoa(String.fromCharCode(...new Uint8Array(bits)));
+  return `${salt}:${digest}`;
+}
+async function verifyPassword(password, stored) {
+  const [salt, expected] = String(stored || '').split(':');
+  if (!salt || !expected) return false;
+  const key = await crypto.subtle.importKey('raw', new TextEncoder().encode(password), 'PBKDF2', false, ['deriveBits']);
+  const bits = await crypto.subtle.deriveBits({ name: 'PBKDF2', salt: new TextEncoder().encode(salt), iterations: 100000, hash: 'SHA-256' }, key, 256);
+  const actual = btoa(String.fromCharCode(...new Uint8Array(bits)));
+  if (actual.length !== expected.length) return false;
+  let result = 0;
+  for (let i = 0; i < actual.length; i++) result |= actual.charCodeAt(i) ^ expected.charCodeAt(i);
+  return result === 0;
+}
+
+async function bodyParams(request) {
+  const text = await request.text();
+  if (text.length > 65536) throw new Error('Request too large.');
+  return new URLSearchParams(text);
+}
+function required(params, name, max = 120) {
+  const value = (params.get(name) || '').trim();
+  if (!value || value.length > max) throw new Error(`Please provide ${name.replaceAll('_', ' ')}.`);
+  return value;
+}
+function optional(params, name, max = 120) {
+  const value = (params.get(name) || '').trim();
+  if (value.length > max) throw new Error(`${name.replaceAll('_', ' ')} is too long.`);
+  return value;
+}
+function integer(params, name, max) {
+  const raw = (params.get(name) || '').trim();
+  if (!raw) return 0;
+  if (!/^\d+$/.test(raw)) throw new Error(`${name.replaceAll('_', ' ')} must be a whole number.`);
+  const value = Number(raw);
+  if (value > max) throw new Error(`${name.replaceAll('_', ' ')} is too large.`);
+  return value;
+}
+function choice(params, name, values) {
+  const value = required(params, name);
+  if (!values.includes(value)) throw new Error(`Invalid ${name}.`);
+  return value;
+}
+
+async function sessionFor(request, env) {
+  const cookie = request.headers.get('Cookie') || '';
+  const match = cookie.split(';').map(v => v.trim()).find(v => v.startsWith('tamriel_session='));
+  if (!match) return null;
+  const token = match.slice('tamriel_session='.length);
+  if (!/^[a-f0-9]{64}$/.test(token)) return null;
+  const tokenHash = await sha256(token);
+  return env.DB.prepare(`SELECT users.id, users.username, users.discord, sessions.csrf
+    FROM sessions JOIN users ON users.id = sessions.user_id
+    WHERE sessions.token_hash = ? AND sessions.expires > ?`).bind(tokenHash, Date.now()).first();
+}
+function redirect(target, cookie) {
+  const headers = new Headers({ Location: target });
+  if (cookie) headers.set('Set-Cookie', cookie);
+  return new Response(null, { status: 303, headers });
+}
+function response(title, body, session) {
+  return new Response(layout(title, body, session), {
+    status: 200,
+    headers: { 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-store', 'X-Content-Type-Options': 'nosniff', 'X-Frame-Options': 'DENY', 'Referrer-Policy': 'same-origin', 'Content-Security-Policy': "default-src 'self'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'" }
+  });
+}
+function errorResponse(status, message, session) {
+  return new Response(layout('Notice', `${notice(message)}<p><a href="/">Return home</a></p>`, session), { status, headers: { 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-store' } });
+}
+
+async function characterForm(env, c, session, action) {
+  return `<form class="panel form-grid" method="post" action="${action}">${csrf(session)}
+    ${field('name', 'Character name', c.name, { required: true })}${field('account_name', 'ESO account / display name', c.account_name, { required: true })}
+    ${field('title', 'Character title', c.title)}${field('level', 'Level', c.level || 50, { type: 'number' })}
+    ${field('champion_points', 'Champion Points', c.champion_points || 0, { type: 'number' })}${field('mundus', 'Mundus Stone', c.mundus)}
+    ${field('health', 'Health', c.health || 0, { type: 'number' })}${field('magicka', 'Magicka', c.magicka || 0, { type: 'number' })}${field('stamina', 'Stamina', c.stamina || 0, { type: 'number' })}
+    ${select('platform', 'Platform', platforms, c.platform)}${select('region', 'Region', regions, c.region)}
+    ${select('alliance', 'Alliance', alliances, c.alliance)}${select('class', 'Class', classes, c.class)}${select('race', 'Race', races, c.race)}
+    <label class="check"><input type="checkbox" name="is_public" value="1" ${c.is_public ? 'checked' : ''}> Publish profile</label>
+    <p class="muted full">Private profiles and builds are visible only to you. Public values are self-reported and not game-verified.</p>
+    <button class="button">Save character</button></form>`;
+}
+function buildForm(b, session, action) {
+  return `<form class="panel form-grid" method="post" action="${action}">${csrf(session)}
+    ${field('name', 'Build name', b.name, { required: true })}
+    ${select('category', 'Build category', buildCategories, b.category)}
+    ${field('mundus', 'Mundus Stone', b.mundus)}
+    ${field('skills', 'Skills and skill bars', b.skills, { textarea: true })}
+    ${field('champion_points', 'Champion Points', b.champion_points, { textarea: true })}
+    ${field('food', 'Food', b.food)}${field('potions', 'Potions', b.potions)}
+    ${field('attributes', 'Attributes', b.attributes, { textarea: true })}
+    ${field('rotation', 'Rotation', b.rotation, { textarea: true })}
+    ${field('strategy', 'Combat strategy', b.strategy, { textarea: true })}
+    ${field('notes', 'Notes', b.notes, { textarea: true })}
+    <button class="button">Save build</button></form>`;
+}
+function guildForm(g, session, action) {
+  const selected = new Set(g.focuses || []);
+  return `<form class="panel form-grid" method="post" action="${action}">${csrf(session)}
+    ${field('name', 'Guild name', g.name, { required: true })}
+    ${select('platform', 'Platform', guildPlatforms, g.platform)}
+    ${select('region', 'Region', regions, g.region)}
+    ${select('alliance', 'Alliance', alliances, g.alliance)}
+    ${field('member_count', 'Member count', g.member_count || 0, { type: 'number' })}
+    ${select('activity', 'Activity level', activities, g.activity)}
+    ${select('recruitment', 'Recruitment status', recruitment, g.recruitment)}
+    ${field('language', 'Language', g.language || 'English')}
+    ${field('min_cp', 'Minimum Champion Points', g.min_cp || 0, { type: 'number' })}
+    ${field('discord', 'Discord invitation', g.discord)}${field('website', 'Guild website', g.website)}
+    ${field('accent', 'Profile accent', g.accent || '#d8b77c')}
+    ${field('description', 'Guild description', g.description, { textarea: true, max: 6000 })}
+    <fieldset class="focus-picker full"><legend>Guild focus</legend><div>${guildFocuses.map(f => `<label class="check"><input type="checkbox" name="focus" value="${esc(f)}" ${selected.has(f) ? 'checked' : ''}> ${esc(f)}</label>`).join('')}</div></fieldset>
+    <label class="check"><input type="checkbox" name="beginner_friendly" value="1" ${g.beginner_friendly ? 'checked' : ''}> Beginner friendly</label>
+    <label class="check"><input type="checkbox" name="voice_required" value="1" ${g.voice_required ? 'checked' : ''}> Voice chat required</label>
+    <label class="check"><input type="checkbox" name="is_public" value="1" ${g.is_public === 0 ? '' : 'checked'}> Publish guild profile</label>
+    <p class="muted full">Listings are community-submitted and not verified until independently confirmed.</p>
+    <button class="button">Save guild</button></form>`;
+}
+function setCounts(items) {
+  const counts = new Map();
+  for (const item of items) {
+    if (!item.set_name) continue;
+    counts.set(item.set_name, (counts.get(item.set_name) || 0) + (item.two_handed ? 2 : 1));
+  }
+  return [...counts].sort((a, b) => a[0].localeCompare(b[0]));
+}
+function equipmentHtml(c, b, items, owner, session) {
+  const action = b ? `/characters/${c.id}/builds/${b.id}/equipment` : `/characters/${c.id}/equipment`;
+  const bySlot = new Map(items.map(item => [item.slot, item]));
+  const cards = equipmentSlots.map(slot => {
+    const item = bySlot.get(slot);
+    return `<article class="gear-card"><span class="slot">${esc(slot)}</span>${item ? `<strong>${esc(item.name)}</strong><span>${esc([item.item_type, item.quality, item.trait].filter(Boolean).join(' · '))}</span>${item.set_name ? `<span class="gold">${esc(item.set_name)}</span>` : ''}${item.enchantment ? `<span>Enchantment: ${esc(item.enchantment)}</span>` : ''}${item.details ? `<p>${esc(item.details)}</p>` : ''}${item.two_handed ? '<span>Two-handed</span>' : ''}` : '<span class="muted">Not entered</span>'}</article>`;
+  }).join('');
+  const counts = setCounts(items).map(([name, count]) => `<p>${esc(name)} <b>${count}</b></p>`).join('') || '<p class="muted">No sets entered</p>';
+  const editor = owner ? `<details class="panel"><summary>Add or replace equipment</summary><form method="post" action="${action}" class="form-grid">${csrf(session)}${select('slot', 'Slot', equipmentSlots, equipmentSlots[0])}${field('name', 'Item name', '', { required: true })}${field('set_name', 'Set name')}${field('item_type', 'Item type')}${field('quality', 'Quality')}${field('trait', 'Trait')}${field('enchantment', 'Enchantment')}${field('details', 'Details', '', { textarea: true, max: 1000 })}<label class="check"><input type="checkbox" name="two_handed" value="1"> Two-handed weapon</label><button class="button">Save item</button></form></details>` : '';
+  return `<section><div class="section-title"><div><span class="eyebrow">THE LOADOUT</span><h2>Equipment</h2></div><p>Shared armor and jewelry, plus weapon-bar entries.</p></div><div class="gear-grid">${cards}</div><div class="set-counts"><div><h3>Set pieces</h3>${counts}</div><div><h3>Weapon bars</h3><p>Front and back entries are stored separately.</p></div></div>${editor}</section>`;
+}
+
+export default {
+  async fetch(request, env) {
+    const url = new URL(request.url);
+    const path = url.pathname;
+    let session = await sessionFor(request, env);
+    const method = request.method;
+
+    if (path === '/health') return new Response(JSON.stringify({ status: 'ok', database: 'ready' }), { headers: { 'Content-Type': 'application/json' } });
+    if (path === '/style.css' || path.startsWith('/assets/eso/') || path === '/favicon.ico') return env.ASSETS.fetch(request);
+
+    try {
+      if (method === 'GET' && path === '/') {
+        return response('Tamriel Community', `<section class="hero dual-hero"><div class="hero-inner"><span class="eyebrow">THE COMMUNITY OF TAMRIEL</span><h1>Find your people.<br><em>Forge your legend.</em></h1><p>Discover guilds, inspect characters and share the builds that carry you through the realms of ESO.</p><div class="actions"><a class="button" href="/guilds">Find a guild <span>→</span></a><a class="button secondary" href="/characters">Explore the armory</a></div><div class="hero-note">✦ &nbsp; Guild discovery &nbsp; · &nbsp; Character builds &nbsp; · &nbsp; Player communities</div></div><div class="crest" aria-hidden="true"><div>✧</div><span>TAMRIEL<br>COMMUNITY</span></div></section><section class="discovery-duo"><article class="discovery-card armory-card"><span class="eyebrow">TAMRIEL ARMORY</span><h2>Every legend has a loadout.</h2><p>Search public characters and inspect gear and build details.</p><a class="button" href="/characters">Explore characters <span>→</span></a></article><article class="discovery-card guild-card"><span class="eyebrow">TAMRIEL GUILDS</span><h2>Find the people worth playing with.</h2><p>Explore guilds by platform, region, alliance, focus and recruitment.</p><a class="button" href="/guilds">Find a guild <span>→</span></a></article></section><section class="intro"><span class="eyebrow">BUILT FOR THE ESO COMMUNITY</span><h2>Choose your path.</h2><div class="feature-grid"><article><span>01 / ARMORY</span><h3>Show your character</h3><p>Public profiles, gear and bar-aware build details.</p></article><article><span>02 / GUILDS</span><h3>Discover your community</h3><p>Find guilds with the focus and playstyle that fit you.</p></article><article><span>03 / TOGETHER</span><h3>Build your story</h3><p>Community discovery for the adventures ahead.</p></article></div></section>`, session);
+      }
+      if (method === 'GET' && (path === '/login' || path === '/register')) {
+        const register = path === '/register';
+        return response(register ? 'Join Tamriel Community' : 'Sign in', `${pageTitle(register ? 'YOUR ACCOUNT' : 'WELCOME BACK', register ? 'Begin your story.' : 'Sign in.', register ? 'Create a community account.' : 'Manage your characters and guild listings.')}<form method="post" class="panel auth-form" action="${path}">${field('username', 'Username', '', { required: true, max: 40 })}${field('password', 'Password', '', { type: 'password', required: true, max: 128 })}${register ? '<p class="muted">Use at least 12 characters. Do not reuse an ESO password.</p>' : ''}<button class="button">${register ? 'Create account' : 'Sign in'}</button></form>`, session);
+      }
+      if (method === 'GET' && path === '/dashboard' && session) {
+        const characters = await env.DB.prepare('SELECT * FROM characters WHERE owner_id = ? ORDER BY name').bind(session.id).all();
+        const guilds = await env.DB.prepare('SELECT * FROM guilds WHERE owner_id = ? ORDER BY name').bind(session.id).all();
+        const characterCards = characters.results.map(c => `<a class="profile-card" href="/characters/${c.id}"><span class="avatar">${esc(c.name[0]?.toUpperCase())}</span><div><h3>${esc(c.name)}</h3><p>${esc(c.platform)} · ${esc(c.region)} · ${c.is_public ? 'Public' : 'Private'}</p></div><b>↗</b></a>`).join('');
+        const guildCards = guilds.results.map(g => `<a class="guild-card" href="/guilds/${g.id}" style="--guild-accent:${esc(g.accent)}"><div class="guild-emblem">${esc(g.name[0]?.toUpperCase())}</div><div><h3>${esc(g.name)}</h3><p>${g.is_public ? 'Public' : 'Private'} · ${esc(g.recruitment)} recruitment</p></div><b>↗</b></a>`).join('');
+        return response('My account', `${pageTitle('YOUR COMMUNITY', `Welcome, ${session.username}.`, 'Manage characters and guild listings.')}<div class="actions"><a class="button" href="/characters/new">Add character</a><a class="button secondary" href="/guilds/new">Add guild</a><form method="post" action="/logout"><input type="hidden" name="csrf" value="${esc(session.csrf)}"><button class="button secondary">Sign out</button></form></div><div class="section-title"><h2>Characters</h2></div><div class="profile-list">${characterCards || notice('No characters yet.')}</div><div class="section-title"><h2>Guilds</h2></div><div class="guild-list">${guildCards || notice('No guild listings yet.')}</div>`, session);
+      }
+      if (method === 'GET' && path === '/characters') {
+        const q = (url.searchParams.get('q') || '').trim();
+        const platform = url.searchParams.get('platform') || '';
+        const region = url.searchParams.get('region') || '';
+        const alliance = url.searchParams.get('alliance') || '';
+        const klass = url.searchParams.get('class') || '';
+        const race = url.searchParams.get('race') || '';
+        const result = await env.DB.prepare(`SELECT * FROM characters WHERE is_public = 1
+          AND (? = '' OR name LIKE ? OR account_name LIKE ?)
+          AND (? = '' OR platform = ?) AND (? = '' OR region = ?) AND (? = '' OR alliance = ?)
+          AND (? = '' OR class = ?) AND (? = '' OR race = ?) ORDER BY name LIMIT 100`)
+          .bind(q, `%${q}%`, `%${q}%`, platform, platform, region, region, alliance, alliance, klass, klass, race, race).all();
+        const cards = result.results.map(c => `<a class="profile-card" href="/characters/${c.id}"><span class="avatar">${esc(c.name[0]?.toUpperCase())}</span><div><h3>${esc(c.name)}</h3><p>${esc(c.account_name)} · ${esc(c.platform)} / ${esc(c.region)}</p><span>${esc(c.race)} · ${esc(c.class)} · ${esc(c.alliance)}</span></div><b>↗</b></a>`).join('');
+        return response('Character search', `${pageTitle('TAMRIEL ARMORY', 'Find your fellow adventurers.', 'Search public, self-reported character profiles.')}<form class="filters panel" method="get">${field('q', 'Character or account name', q)}${select('platform', 'Platform', platforms, platform, true)}${select('region', 'Region', regions, region, true)}${select('alliance', 'Alliance', alliances, alliance, true)}${select('class', 'Class', classes, klass, true)}${select('race', 'Race', races, race, true)}<button class="button">Search</button></form><div class="section-title"><h2>Characters</h2><p>Showing up to 100 public profiles</p></div><div class="profile-list">${cards || notice('No public characters found.')}</div>`, session);
+      }
+      if (method === 'GET' && path === '/characters/new' && session) return response('Add character', `${pageTitle('TAMRIEL ARMORY', 'Add a character.', 'Profiles start private.')}${await characterForm(env, {}, session, '/characters/new')}`, session);
+      const characterMatch = path.match(/^\/characters\/([a-f0-9-]+)(?:\/(.*))?$/);
+      if (characterMatch) {
+        const c = await env.DB.prepare('SELECT * FROM characters WHERE id = ?').bind(characterMatch[1]).first();
+        if (!c || (!c.is_public && !(session && c.owner_id === session.id))) return errorResponse(404, 'Character not found.', session);
+        const tail = characterMatch[2] || '';
+        if (method === 'GET' && !tail) {
+          const builds = await env.DB.prepare('SELECT * FROM builds WHERE character_id = ? ORDER BY updated DESC').bind(c.id).all();
+          const buildCards = builds.results.map(b => `<a class="profile-card" href="/characters/${c.id}/builds/${b.id}"><span class="avatar">✦</span><div><h3>${esc(b.name)}</h3><p>${esc(b.category || 'Build')} · Updated ${stamp(b.updated)}</p></div><b>↗</b></a>`).join('');
+          const owner = session && c.owner_id === session.id;
+          const equipment = await env.DB.prepare('SELECT * FROM equipment WHERE character_id = ? AND build_id IS NULL').bind(c.id).all();
+          return response(c.name, `<a class="back" href="/characters">← All characters</a>${pageTitle(`${c.platform} / ${c.region} · ${c.is_public ? 'PUBLIC' : 'PRIVATE'}`, c.name, `${c.account_name} · ${c.race} · ${c.class} · ${c.alliance}`)}<div class="meta">${esc(c.title)} · Level ${c.level} · ${c.champion_points} CP · Mundus: ${esc(c.mundus)} · Self-reported</div>${owner ? `<div class="actions"><a class="button secondary" href="/characters/${c.id}/edit">Edit profile</a><a class="button" href="/characters/${c.id}/builds/new">Create build</a></div>` : ''}${equipmentHtml(c, null, equipment.results, owner, session)}<section><div class="section-title"><div><span class="eyebrow">WAYS TO PLAY</span><h2>Builds</h2></div></div><div class="profile-list">${buildCards || notice('No builds added yet.')}</div></section>`, session);
+        }
+        if (method === 'GET' && tail === 'edit' && session && c.owner_id === session.id) return response('Edit character', `${pageTitle('TAMRIEL ARMORY', 'Edit character.', c.name)}${await characterForm(env, c, session, `/characters/${c.id}/edit`)}`, session);
+        if (method === 'GET' && tail === 'builds/new' && session && c.owner_id === session.id) return response('Create build', `${pageTitle('TAMRIEL ARMORY', 'Create build.', c.name)}${buildForm({}, session, `/characters/${c.id}/builds/new`)}`, session);
+        const buildEditMatch = tail.match(/^builds\/([a-f0-9-]+)\/edit$/);
+        if (method === 'GET' && buildEditMatch && session && c.owner_id === session.id) {
+          const b = await env.DB.prepare('SELECT * FROM builds WHERE id = ? AND character_id = ?').bind(buildEditMatch[1], c.id).first();
+          if (b) return response('Edit build', `${pageTitle('TAMRIEL ARMORY', 'Edit build.', b.name)}${buildForm(b, session, `/characters/${c.id}/builds/${b.id}/edit`)}`, session);
+        }
+        const buildMatch = tail.match(/^builds\/([a-f0-9-]+)$/);
+        if (method === 'GET' && buildMatch) {
+          const b = await env.DB.prepare('SELECT * FROM builds WHERE id = ? AND character_id = ?').bind(buildMatch[1], c.id).first();
+          if (!b) return errorResponse(404, 'Build not found.', session);
+          const details = [['Category', b.category], ['Mundus', b.mundus], ['Skills', b.skills], ['Champion Points', b.champion_points], ['Food', b.food], ['Potions', b.potions], ['Attributes', b.attributes], ['Rotation', b.rotation], ['Strategy', b.strategy], ['Notes', b.notes]];
+          const cards = details.map(([label, text]) => `<article class="panel"><h3>${esc(label)}</h3><p class="preserve">${esc(text || 'Not entered')}</p></article>`).join('');
+          const owner = session && c.owner_id === session.id;
+          const equipment = await env.DB.prepare('SELECT * FROM equipment WHERE character_id = ? AND build_id = ?').bind(c.id, b.id).all();
+          return response(b.name, `<a class="back" href="/characters/${c.id}">← ${esc(c.name)}</a>${pageTitle('CHARACTER BUILD', b.name, `A build by ${c.name}`)}${owner ? `<div class="actions"><a class="button secondary" href="/characters/${c.id}/builds/${b.id}/edit">Edit build</a></div>` : ''}<div class="details-grid">${cards}</div>${equipmentHtml(c, b, equipment.results, owner, session)}`, session);
+        }
+      }
+      if (method === 'GET' && path === '/guilds') {
+        const q = (url.searchParams.get('q') || '').trim();
+        const platform = url.searchParams.get('platform') || '';
+        const region = url.searchParams.get('region') || '';
+        const alliance = url.searchParams.get('alliance') || '';
+        const focus = url.searchParams.get('focus') || '';
+        const recruitmentStatus = url.searchParams.get('recruitment') || '';
+        const result = await env.DB.prepare(`SELECT DISTINCT guilds.* FROM guilds LEFT JOIN guild_focuses ON guild_focuses.guild_id = guilds.id
+          WHERE guilds.is_public = 1 AND (? = '' OR guilds.name LIKE ?)
+          AND (? = '' OR guilds.platform = ?) AND (? = '' OR guilds.region = ?) AND (? = '' OR guilds.alliance = ?)
+          AND (? = '' OR guild_focuses.focus = ?) AND (? = '' OR guilds.recruitment = ?)
+          ORDER BY guilds.member_count DESC, guilds.name LIMIT 100`)
+          .bind(q, `%${q}%`, platform, platform, region, region, alliance, alliance, focus, focus, recruitmentStatus, recruitmentStatus).all();
+        const cards = result.results.map(g => `<a class="guild-card" href="/guilds/${g.id}" style="--guild-accent:${esc(g.accent)}"><div class="guild-emblem">${esc(g.name[0]?.toUpperCase())}</div><div><h3>${esc(g.name)}</h3><p>${esc(g.platform)} · ${esc(g.region)} · ${esc(g.alliance)}</p><span>${esc(g.member_count)} members · ${esc(g.recruitment)} recruitment · ${esc(g.activity)} activity</span></div><b>↗</b></a>`).join('');
+        return response('Guild search', `${pageTitle('TAMRIEL GUILDS', 'Find your community.', 'Search community-submitted guild profiles.')}<form class="filters panel" method="get">${field('q', 'Guild name', q)}${select('platform', 'Platform', guildPlatforms, platform, true)}${select('region', 'Region', regions, region, true)}${select('alliance', 'Alliance', alliances, alliance, true)}${select('focus', 'Guild focus', guildFocuses, focus, true)}${select('recruitment', 'Recruitment', recruitment, recruitmentStatus, true)}<button class="button">Search guilds</button></form><div class="section-title"><h2>Guilds</h2><p>Showing up to 100 public listings</p></div><div class="guild-list">${cards || notice('No guilds match this search.')}</div><div class="actions">${session ? '<a class="button" href="/guilds/new">Add guild</a>' : '<a class="button" href="/register">Create an account to add a guild</a>'}</div>`, session);
+      }
+      if (method === 'GET' && path === '/guilds/new' && session) return response('Add guild', `${pageTitle('TAMRIEL GUILDS', 'Add your guild.', 'Create a public, community-submitted guild profile.')}${guildForm({}, session, '/guilds/new')}`, session);
+      const guildMatch = path.match(/^\/guilds\/([a-f0-9-]+)(?:\/(.*))?$/);
+      if (guildMatch) {
+        const g = await env.DB.prepare('SELECT * FROM guilds WHERE id = ?').bind(guildMatch[1]).first();
+        if (!g || (!g.is_public && !(session && g.owner_id === session.id))) return errorResponse(404, 'Guild not found.', session);
+        const tail = guildMatch[2] || '';
+        if (method === 'GET' && !tail) {
+          const focusRows = await env.DB.prepare('SELECT focus FROM guild_focuses WHERE guild_id = ? ORDER BY focus').bind(g.id).all();
+          const tags = focusRows.results.map(r => `<span class="tag">${esc(r.focus)}</span>`).join('');
+          const accent = /^#[0-9a-f]{6}$/i.test(g.accent) ? g.accent : '#d8b77c';
+          const owner = session && g.owner_id === session.id;
+          return response(g.name, `<a class="back" href="/guilds">← All guilds</a><section class="guild-profile" style="--guild-accent:${esc(accent)}"><div class="guild-banner"><div class="guild-emblem large">${esc(g.name[0]?.toUpperCase())}</div><div><span class="eyebrow">COMMUNITY-SUBMITTED GUILD</span><h1>${esc(g.name)}</h1><p>${esc(g.platform)} · ${esc(g.region)} · ${esc(g.alliance)}</p></div></div><div class="guild-stats"><article><span>Members</span><strong>${g.member_count}</strong></article><article><span>Recruitment</span><strong>${esc(g.recruitment)}</strong></article><article><span>Activity</span><strong>${esc(g.activity)}</strong></article><article><span>Minimum CP</span><strong>${g.min_cp}</strong></article></div><div class="guild-body"><article class="panel"><h2>About</h2><p class="preserve">${esc(g.description || 'No description provided.')}</p><div class="tag-list">${tags}</div></article><aside class="panel"><h3>Guild details</h3><p>Language: ${esc(g.language)}</p><p>Beginner friendly: ${g.beginner_friendly ? 'Yes' : 'No'}</p><p>Voice chat: ${g.voice_required ? 'Required' : 'Not required'}</p>${g.discord ? `<p><a href="${esc(g.discord)}" rel="nofollow noopener" target="_blank">Discord invitation ↗</a></p>` : ''}${g.website ? `<p><a href="${esc(g.website)}" rel="nofollow noopener" target="_blank">Guild website ↗</a></p>` : ''}<p class="muted">Updated ${stamp(g.updated)} · Community-submitted</p></aside></div>${owner ? `<div class="actions"><a class="button secondary" href="/guilds/${g.id}/edit">Edit guild</a></div>` : ''}</section>`, session);
+        }
+        if (method === 'GET' && tail === 'edit' && session && g.owner_id === session.id) {
+          const focusRows = await env.DB.prepare('SELECT focus FROM guild_focuses WHERE guild_id = ?').bind(g.id).all();
+          g.focuses = focusRows.results.map(r => r.focus);
+          return response('Edit guild', `${pageTitle('GUILD MANAGEMENT', 'Edit guild.', g.name)}${guildForm(g, session, `/guilds/${g.id}/edit`)}`, session);
+        }
+      }
+      if (method === 'GET' && path === '/guidelines') return response('Community Guidelines', `<article class="guidelines panel">${pageTitle('TAMRIEL COMMUNITY', 'Community Guidelines & Disclaimers', 'Play together. Respect each other. Keep Tamriel welcoming.')}<h3>1. Our Community</h3><p>Tamriel Guilds is independent and built to help ESO players discover guilds, recruit members, find groups and connect respectfully.</p><h3>2. Age and Conduct</h3><p>Users must meet applicable local age requirements and follow a PG-13 standard. Harassment, hate speech, threats, exploitation and impersonation are prohibited.</p><h3>3. Privacy and Safety</h3><p>Do not publish another person's private identifying information. Use good judgment when sharing account details or meeting community members.</p><h3>4. Listings and Moderation</h3><p>Guilds and profiles must be accurate and appropriate. Administrators may remove content or restrict accounts to maintain safety.</p><h3>5. Interaction Disclaimer</h3><p>Tamriel Community is not a party to relationships or interactions between users. All guild, profile and event information is community-submitted and should be independently evaluated.</p><h3>6. Third Parties</h3><p>External services are independently operated and not controlled by this project.</p></article>`, session);
+      if (method === 'GET' && path === '/art-credits') return response('Art credits', `<article class="guidelines panel">${pageTitle('CREATOR RESOURCES', 'Art and visual credits', 'Official ESO artwork used with attribution and without claiming endorsement.')}<div class="asset-preview"><img src="/assets/eso/ESO_2025KeyArt.jpg" alt="ESO 2025 key art"></div><div class="asset-preview community-art-preview"><img src="/assets/eso/ESO_Community_Group.png" alt="ESO community group artwork"></div><p>ESO, ZeniMax Online Studios, Bethesda and their logos and artwork are third-party properties. Tamriel Community is independent and not affiliated with or endorsed by ZeniMax or Bethesda.</p></article>`, session);
+
+      if (method === 'POST') {
+        const origin = request.headers.get('Origin');
+        if (origin && origin !== url.origin) return errorResponse(403, 'Invalid request origin.', session);
+        if (!request.headers.get('Content-Type')?.startsWith('application/x-www-form-urlencoded')) return errorResponse(415, 'Unsupported request.', session);
+        const params = await bodyParams(request);
+
+        if (path === '/register') {
+          const username = required(params, 'username', 40);
+          const password = required(params, 'password', 128);
+          if (password.length < 12) throw new Error('Password must be at least 12 characters.');
+          if (!/^[a-zA-Z0-9_.-]+$/.test(username)) throw new Error('Invalid username.');
+          const existing = await env.DB.prepare('SELECT id FROM users WHERE username = ?').bind(username).first();
+          if (existing) throw new Error('Username is unavailable.');
+          const id = crypto.randomUUID();
+          await env.DB.prepare('INSERT INTO users (id, username, password_hash) VALUES (?, ?, ?)').bind(id, username, await hashPassword(password)).run();
+          const token = randomHex(32);
+          const tokenHash = await sha256(token);
+          const csrfToken = randomHex(32);
+          await env.DB.prepare('INSERT INTO sessions (token_hash, user_id, csrf, expires) VALUES (?, ?, ?, ?)').bind(tokenHash, id, csrfToken, Date.now() + 7 * 86400000).run();
+          return redirect('/', `tamriel_session=${token}; HttpOnly; Secure; SameSite=Lax; Path=/; Max-Age=${7 * 86400}`);
+        }
+        if (path === '/login') {
+          const username = required(params, 'username', 40);
+          const password = required(params, 'password', 128);
+          const user = await env.DB.prepare('SELECT * FROM users WHERE username = ?').bind(username).first();
+          if (!user || !(await verifyPassword(password, user.password_hash))) throw new Error('Invalid username or password.');
+          const token = randomHex(32);
+          const tokenHash = await sha256(token);
+          const csrfToken = randomHex(32);
+          await env.DB.prepare('INSERT INTO sessions (token_hash, user_id, csrf, expires) VALUES (?, ?, ?, ?)').bind(tokenHash, user.id, csrfToken, Date.now() + 7 * 86400000).run();
+          return redirect('/dashboard', `tamriel_session=${token}; HttpOnly; Secure; SameSite=Lax; Path=/; Max-Age=${7 * 86400}`);
+        }
+        if (!session) return errorResponse(401, 'Please sign in first.', session);
+        if (params.get('csrf') !== session.csrf) return errorResponse(403, 'Invalid request token.', session);
+        if (path === '/logout') {
+          await env.DB.prepare('DELETE FROM sessions WHERE csrf = ?').bind(session.csrf).run();
+          return redirect('/', 'tamriel_session=; HttpOnly; Secure; SameSite=Lax; Path=/; Max-Age=0');
+        }
+        if (path === '/characters/new') {
+          const id = crypto.randomUUID();
+          await env.DB.prepare(`INSERT INTO characters (id, owner_id, name, account_name, platform, region, alliance, class, race, title, level, champion_points, mundus, health, magicka, stamina, is_public, updated)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`).bind(id, session.id,
+            required(params, 'name'), required(params, 'account_name'), choice(params, 'platform', platforms), choice(params, 'region', regions),
+            choice(params, 'alliance', alliances), choice(params, 'class', classes), choice(params, 'race', races),
+            optional(params, 'title'), integer(params, 'level', 50), integer(params, 'champion_points', 3600),
+            optional(params, 'mundus'), integer(params, 'health', 100000), integer(params, 'magicka', 100000),
+            integer(params, 'stamina', 100000), params.get('is_public') === '1' ? 1 : 0, new Date().toISOString()).run();
+          return redirect(`/characters/${id}`);
+        }
+        const characterEdit = path.match(/^\/characters\/([a-f0-9-]+)\/edit$/);
+        if (characterEdit) {
+          const c = await env.DB.prepare('SELECT * FROM characters WHERE id = ?').bind(characterEdit[1]).first();
+          if (!c || c.owner_id !== session.id) return errorResponse(404, 'Character not found.', session);
+          await env.DB.prepare(`UPDATE characters SET name=?, account_name=?, platform=?, region=?, alliance=?, class=?, race=?, title=?, level=?, champion_points=?, mundus=?, health=?, magicka=?, stamina=?, is_public=?, updated=? WHERE id=? AND owner_id=?`).bind(
+            required(params, 'name'), required(params, 'account_name'), choice(params, 'platform', platforms), choice(params, 'region', regions),
+            choice(params, 'alliance', alliances), choice(params, 'class', classes), choice(params, 'race', races),
+            optional(params, 'title'), integer(params, 'level', 50), integer(params, 'champion_points', 3600),
+            optional(params, 'mundus'), integer(params, 'health', 100000), integer(params, 'magicka', 100000),
+            integer(params, 'stamina', 100000), params.get('is_public') === '1' ? 1 : 0, new Date().toISOString(), c.id, session.id).run();
+          return redirect(`/characters/${c.id}`);
+        }
+        const buildCreate = path.match(/^\/characters\/([a-f0-9-]+)\/builds\/new$/);
+        if (buildCreate) {
+          const c = await env.DB.prepare('SELECT * FROM characters WHERE id = ?').bind(buildCreate[1]).first();
+          if (!c || c.owner_id !== session.id) return errorResponse(404, 'Character not found.', session);
+          const id = crypto.randomUUID();
+          await env.DB.prepare(`INSERT INTO builds (id, character_id, name, category, skills, champion_points, mundus, food, potions, consumables, attributes, rotation, strategy, notes, updated)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`).bind(id, c.id, required(params, 'name'), optional(params, 'category', 40),
+            optional(params, 'skills', 4000), optional(params, 'champion_points', 4000), optional(params, 'mundus'), optional(params, 'food'),
+            optional(params, 'potions'), optional(params, 'consumables', 4000), optional(params, 'attributes', 4000),
+            optional(params, 'rotation', 4000), optional(params, 'strategy', 4000), optional(params, 'notes', 4000), new Date().toISOString()).run();
+          return redirect(`/characters/${c.id}/builds/${id}`);
+        }
+        const buildEdit = path.match(/^\/characters\/([a-f0-9-]+)\/builds\/([a-f0-9-]+)\/edit$/);
+        if (buildEdit) {
+          const b = await env.DB.prepare('SELECT * FROM builds WHERE id = ? AND character_id = ?').bind(buildEdit[2], buildEdit[1]).first();
+          const c = await env.DB.prepare('SELECT * FROM characters WHERE id = ?').bind(buildEdit[1]).first();
+          if (!b || !c || c.owner_id !== session.id) return errorResponse(404, 'Build not found.', session);
+          await env.DB.prepare(`UPDATE builds SET name=?, category=?, skills=?, champion_points=?, mundus=?, food=?, potions=?, consumables=?, attributes=?, rotation=?, strategy=?, notes=?, updated=? WHERE id=? AND character_id=?`).bind(
+            required(params, 'name'), optional(params, 'category', 40), optional(params, 'skills', 4000),
+            optional(params, 'champion_points', 4000), optional(params, 'mundus'), optional(params, 'food'),
+            optional(params, 'potions'), optional(params, 'consumables', 4000), optional(params, 'attributes', 4000),
+            optional(params, 'rotation', 4000), optional(params, 'strategy', 4000), optional(params, 'notes', 4000),
+            new Date().toISOString(), b.id, c.id).run();
+          return redirect(`/characters/${c.id}/builds/${b.id}`);
+        }
+        if (path === '/guilds/new') {
+          const id = crypto.randomUUID();
+          const accent = optional(params, 'accent', 7) || '#d8b77c';
+          await env.DB.prepare(`INSERT INTO guilds (id, owner_id, name, description, platform, region, alliance, member_count, activity, recruitment, language, voice_required, beginner_friendly, min_cp, discord, website, accent, is_public, updated)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`).bind(id, session.id,
+            required(params, 'name'), optional(params, 'description', 6000), choice(params, 'platform', guildPlatforms),
+            choice(params, 'region', regions), choice(params, 'alliance', alliances), integer(params, 'member_count', 100000),
+            choice(params, 'activity', activities), choice(params, 'recruitment', recruitment), optional(params, 'language', 40),
+            params.get('voice_required') === '1' ? 1 : 0, params.get('beginner_friendly') === '1' ? 1 : 0,
+            integer(params, 'min_cp', 3600), optional(params, 'discord', 2048), optional(params, 'website', 2048),
+            /^#[0-9a-f]{6}$/i.test(accent) ? accent : '#d8b77c', params.get('is_public') === '1' ? 1 : 0, new Date().toISOString()).run();
+          for (const focus of [...new Set(params.getAll('focus'))].filter(v => guildFocuses.includes(v))) {
+            await env.DB.prepare('INSERT INTO guild_focuses (guild_id, focus) VALUES (?, ?)').bind(id, focus).run();
+          }
+          return redirect(`/guilds/${id}`);
+        }
+        const equipmentCreate = path.match(/^\/characters\/([a-f0-9-]+)(?:\/builds\/([a-f0-9-]+))?\/equipment$/);
+        if (equipmentCreate) {
+          const c = await env.DB.prepare('SELECT * FROM characters WHERE id = ?').bind(equipmentCreate[1]).first();
+          if (!c || c.owner_id !== session.id) return errorResponse(404, 'Character not found.', session);
+          const buildId = equipmentCreate[2] || null;
+          if (buildId) {
+            const b = await env.DB.prepare('SELECT * FROM builds WHERE id = ? AND character_id = ?').bind(buildId, c.id).first();
+            if (!b) return errorResponse(404, 'Build not found.', session);
+          }
+          const slot = choice(params, 'slot', equipmentSlots);
+          const twoHanded = params.get('two_handed') === '1';
+          if (twoHanded && !['Front main hand', 'Back main hand'].includes(slot)) throw new Error('Only a main-hand weapon can be two-handed.');
+          const itemId = crypto.randomUUID();
+          if (buildId) await env.DB.prepare('DELETE FROM equipment WHERE character_id = ? AND build_id = ? AND slot = ?').bind(c.id, buildId, slot).run();
+          else await env.DB.prepare('DELETE FROM equipment WHERE character_id = ? AND build_id IS NULL AND slot = ?').bind(c.id, slot).run();
+          await env.DB.prepare(`INSERT INTO equipment (id, character_id, build_id, slot, name, set_name, item_type, quality, trait, enchantment, details, two_handed)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`).bind(itemId, c.id, buildId, slot, required(params, 'name'),
+            optional(params, 'set_name'), optional(params, 'item_type'), optional(params, 'quality'), optional(params, 'trait'),
+            optional(params, 'enchantment'), optional(params, 'details', 1000), twoHanded ? 1 : 0).run();
+          return redirect(buildId ? `/characters/${c.id}/builds/${buildId}` : `/characters/${c.id}`);
+        }
+        const guildEdit = path.match(/^\/guilds\/([a-f0-9-]+)\/edit$/);
+        if (guildEdit) {
+          const g = await env.DB.prepare('SELECT * FROM guilds WHERE id = ?').bind(guildEdit[1]).first();
+          if (!g || g.owner_id !== session.id) return errorResponse(404, 'Guild not found.', session);
+          const accent = optional(params, 'accent', 7) || '#d8b77c';
+          await env.DB.prepare(`UPDATE guilds SET name=?, description=?, platform=?, region=?, alliance=?, member_count=?, activity=?, recruitment=?, language=?, voice_required=?, beginner_friendly=?, min_cp=?, discord=?, website=?, accent=?, is_public=?, updated=? WHERE id=? AND owner_id=?`).bind(
+            required(params, 'name'), optional(params, 'description', 6000), choice(params, 'platform', guildPlatforms),
+            choice(params, 'region', regions), choice(params, 'alliance', alliances), integer(params, 'member_count', 100000),
+            choice(params, 'activity', activities), choice(params, 'recruitment', recruitment), optional(params, 'language', 40),
+            params.get('voice_required') === '1' ? 1 : 0, params.get('beginner_friendly') === '1' ? 1 : 0,
+            integer(params, 'min_cp', 3600), optional(params, 'discord', 2048), optional(params, 'website', 2048),
+            /^#[0-9a-f]{6}$/i.test(accent) ? accent : '#d8b77c', params.get('is_public') === '1' ? 1 : 0,
+            new Date().toISOString(), g.id, session.id).run();
+          await env.DB.prepare('DELETE FROM guild_focuses WHERE guild_id = ?').bind(g.id).run();
+          for (const focus of [...new Set(params.getAll('focus'))].filter(v => guildFocuses.includes(v))) {
+            await env.DB.prepare('INSERT INTO guild_focuses (guild_id, focus) VALUES (?, ?)').bind(g.id, focus).run();
+          }
+          return redirect(`/guilds/${g.id}`);
+        }
+      }
+      return errorResponse(404, 'Page not found.', session);
+    } catch (error) {
+      return errorResponse(error instanceof Error ? 400 : 500, error instanceof Error ? error.message : 'Unexpected error.', session);
+    }
+  }
+};

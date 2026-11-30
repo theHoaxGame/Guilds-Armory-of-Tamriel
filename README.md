@@ -5,11 +5,17 @@ Not affiliated with or endorsed by ZeniMax Online Studios or Bethesda.
 
 ## Run locally
 
-Temporary Cloudflare beta:
+Temporary Cloudflare Quick Tunnel:
 <https://joshua-pushing-government-men.trycloudflare.com/>
 
 This Quick Tunnel has no uptime guarantee, is temporary, changes if recreated,
 and may stop when the local server or Cloudflare connector is stopped.
+
+Persistent Cloudflare Pages beta:
+<https://tamriel-community.pages.dev/>
+
+The Pages deployment uses remote D1 persistence. The Quick Tunnel remains a
+local development preview and is not required for the persistent beta.
 
 Requires Node.js 24. Run `node server.js` and open http://127.0.0.1:3000.
 Data is stored in `data\armory.sqlite`. Set `ARMORY_DB` to choose another

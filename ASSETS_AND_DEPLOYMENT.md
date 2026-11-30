@@ -204,3 +204,15 @@ Quick Tunnels are not production hosting. The hostname changes after every
 restart, the URL has no uptime guarantee and account-less tunnels are limited
 to temporary development use. Use a named authenticated Cloudflare Tunnel or a
 managed host for permanent beta and production deployments.
+
+## 9. Persistent Cloudflare Pages beta
+
+The live beta is deployed at:
+<https://tamriel-community.pages.dev/>
+
+It uses a Cloudflare Pages Worker and D1 database. Deploy with:
+
+```sh
+npx wrangler d1 execute tamriel-community-beta --remote --file=migrations/0001_initial.sql
+npx wrangler pages deploy dist --project-name=tamriel-community --branch=main
+```
