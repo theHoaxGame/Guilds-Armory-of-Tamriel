@@ -77,9 +77,10 @@ patch notes before balancing, set, skill or update-sensitive data is published.
   crafting and collection showcases are available.
 - Discussion boards, push notifications and follows (a basic private inbox,
   page-load unread count and private guild bookmarks exist).
-- Image uploads, moderation enforcement and email recovery (single-use
-  recovery codes, website staff ranks, and reports for messages and public
-  profiles exist, but require a staffed operational process).
+- Image uploads, comprehensive moderation enforcement and email recovery
+  (single-use recovery codes, staff ranks, reports and reversible holds on
+  reported character, guild and Discord listings exist, but require a staffed
+  operational process; holds do not suspend accounts or cover groups).
 - Any official or unofficial live ESO synchronization.
 
 ## Recommended implementation order

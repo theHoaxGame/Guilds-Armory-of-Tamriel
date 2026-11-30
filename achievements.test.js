@@ -484,6 +484,7 @@ test('Pages Worker achievement and recruitment workflows enforce privacy and own
   db.exec(fs.readFileSync(path.join(__dirname, 'migrations', '0013_character_showcases.sql'), 'utf8'));
   db.exec(fs.readFileSync(path.join(__dirname, 'migrations', '0014_guild_bookmarks.sql'), 'utf8'));
   db.exec(fs.readFileSync(path.join(__dirname, 'migrations', '0015_discord_directory.sql'), 'utf8'));
+  db.exec(fs.readFileSync(path.join(__dirname, 'migrations', '0016_content_moderation.sql'), 'utf8'));
   t.after(() => db.close());
   const env = {
     DB: {

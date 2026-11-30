@@ -5,6 +5,7 @@ const http = require('node:http');
 const fs = require('node:fs');
 const path = require('node:path');
 const { DatabaseSync } = require('node:sqlite');
+const { randomUUID } = require('node:crypto');
 const { openDatabase, createApp } = require('./server');
 
 async function exerciseAdministration(request, db) {
@@ -52,16 +53,100 @@ async function exerciseAdministration(request, db) {
   assert.equal(db.prepare('SELECT count(*) AS n FROM staff_audit').get().n, 5);
 }
 
-test('local administration enforces rank and permission boundaries', async t => {
+async function exerciseModeration(request, db) {
+  const password = 'a secure password';
+  async function get(url, cookie = '') {
+    const r = await request(url, { headers: { cookie } });
+    return { status: r.status, text: await r.text() };
+  }
+  async function post(url, values, cookie = '') {
+    const r = await request(url, { method: 'POST', headers: { cookie, 'content-type': 'application/x-www-form-urlencoded' }, body: new URLSearchParams(values), redirect: 'manual' });
+    return { status: r.status, text: await r.text(), cookie: r.headers.get('set-cookie')?.split(';')[0] };
+  }
+  async function register(username) {
+    const user = await post('/register', { username, password });
+    assert.equal(user.status, 303);
+    user.csrf = (await get('/dashboard', user.cookie)).text.match(/name="csrf" value="([^"]+)"/)[1];
+    user.id = db.prepare('SELECT id FROM users WHERE username=?').get(username).id;
+    return user;
+  }
+  const owner = await register('staff_owner'), admin = await register('staff_admin'), mod = await register('staff_mod'), member = await register('staff_member');
+  db.prepare("INSERT INTO staff_access (user_id, rank, updated_at) VALUES (?, 'owner', ?)").run(owner.id, new Date().toISOString());
+  const change = (actor, target, rank, extra = {}) => post('/admin/access', { csrf: actor.csrf, password, user_id: target.id, rank, ...extra }, actor.cookie);
+  const reporter = await register('staff_reporter');
+  assert.equal((await change(owner, admin, 'administrator', { manage_users: '1', review_reports: '1' })).status, 200);
+  assert.equal((await change(admin, mod, 'moderator', { review_reports: '1', moderate_content: '1' })).status, 403);
+  assert.equal((await change(owner, mod, 'moderator', { moderate_content: '1' })).status, 400);
+  assert.equal((await change(owner, mod, 'moderator', { review_reports: '1', moderate_content: '1' })).status, 200);
+  assert.equal(db.prepare('SELECT moderate_content FROM staff_audit ORDER BY id DESC LIMIT 1').get().moderate_content, 1);
+  const characterId = randomUUID(), guildId = randomUUID(), discordId = randomUUID();
+  const now = new Date().toISOString();
+  db.prepare("INSERT INTO characters (id,owner_id,name,account_name,platform,region,alliance,class,race,is_public,updated) VALUES (?,?,'Hero','@hero','PC/Mac','NA','Aldmeri Dominion','Arcanist','Khajiit',1,?)").run(characterId, member.id, now);
+  db.prepare("INSERT INTO guilds (id,owner_id,name,platform,region,alliance,is_public,updated) VALUES (?,?,'Guild','PC/Mac','North America','Aldmeri Dominion',1,?)").run(guildId, member.id, now);
+  db.prepare("INSERT INTO discord_communities (id,owner_id,name,invite,platform,region,is_public,updated) VALUES (?,?,'Community','https://discord.gg/example','Any','Any',1,?)").run(discordId, member.id, now);
+  const reports = [['character', characterId, 'characters'], ['guild', guildId, 'guilds'], ['discord', discordId, 'discord_communities']].map(([type, id, table]) => {
+    const reportId = randomUUID();
+    db.prepare("INSERT INTO content_reports (id,reporter_id,subject_id,content_type,content_id,title,snapshot,reason,created) VALUES (?,?,?,?,?,'Title','Snapshot','Report',?)").run(reportId, reporter.id, member.id, type, id, now);
+    return { type, id, table, reportId };
+  });
+  const form = (actor, extra = {}) => ({ csrf: actor.csrf, password, reason: '<Reason>', ...extra });
+  const first = reports[0];
+  assert.equal((await post(`/moderation/holds/${first.reportId}`, form(admin), admin.cookie)).status, 404);
+  assert.equal((await post(`/moderation/holds/${first.reportId}`, form(mod, { password: 'wrong' }), mod.cookie)).status, 400);
+  assert.equal((await post(`/moderation/holds/${first.reportId}`, form(owner), owner.cookie)).status, 303);
+  const hold = db.prepare('SELECT * FROM moderation_holds WHERE report_id=?').get(first.reportId);
+  assert.equal(hold.actor_id, owner.id);
+  assert.equal((await get(`/characters/${first.id}`)).status, 404);
+  assert.equal((await get(`/characters/${first.id}`, member.cookie)).status, 200);
+  assert.match((await get(`/characters/${first.id}/edit`, member.cookie)).text, /&lt;Reason&gt;/);
+  assert.equal((await post(`/moderation/holds/${first.reportId}`, form(owner), owner.cookie)).status, 403);
+  assert.equal((await post(`/moderation/holds/${hold.id}/release`, form(admin), admin.cookie)).status, 404);
+  assert.equal((await post(`/moderation/holds/${hold.id}/release`, form(mod), mod.cookie)).status, 303);
+  assert.equal(db.prepare('SELECT release_reason FROM moderation_holds WHERE id=?').get(hold.id).release_reason, '<Reason>');
+  assert.equal(db.prepare('SELECT is_public FROM characters WHERE id=?').get(first.id).is_public, 0);
+  for (const r of reports) {
+    db.prepare(`UPDATE ${r.table} SET is_public=1 WHERE id=?`).run(r.id);
+    assert.equal((await post(`/moderation/holds/${r.reportId}`, form(mod), mod.cookie)).status, 303);
+    assert.equal(db.prepare(`SELECT is_public FROM ${r.table} WHERE id=?`).get(r.id).is_public, 0);
+    assert.throws(() => db.prepare(`UPDATE ${r.table} SET is_public=1 WHERE id=?`).run(r.id), /content_on_hold/);
+  }
+  const edit = await get(`/characters/${first.id}/edit`, member.cookie);
+  const region = edit.text.includes('value="NA"') ? 'NA' : 'North America';
+  const profile = { csrf: member.csrf, name: 'Hero', account_name: '@hero', platform: 'PC/Mac', region, alliance: 'Aldmeri Dominion', class: 'Arcanist', race: 'Khajiit' };
+  assert.equal((await post(`/characters/${first.id}/edit`, { ...profile, is_public: '1' }, member.cookie)).status, 403);
+  assert.equal((await post(`/characters/${first.id}/edit`, profile, member.cookie)).status, 303);
+  const blockedHold = db.prepare('SELECT id FROM moderation_holds WHERE report_id=? AND released IS NULL').get(first.reportId).id;
+  db.prepare("INSERT INTO staff_access (user_id, rank, review_reports, updated_at) VALUES (?, 'moderator', 1, ?)").run(member.id, now);
+  assert.equal((await post(`/moderation/holds/${blockedHold}/release`, form(mod), mod.cookie)).status, 403);
+  assert.equal((await post(`/moderation/holds/${blockedHold}/release`, form(owner), owner.cookie)).status, 303);
+}
+
+test('moderation migration preserves existing staff and reports without granting enforcement', () => {
+  const db = new DatabaseSync(':memory:');
+  try {
+    for (const file of fs.readdirSync(path.join(__dirname, 'migrations')).filter(f => f.endsWith('.sql') && f < '0016').sort()) {
+      db.exec(fs.readFileSync(path.join(__dirname, 'migrations', file), 'utf8'));
+    }
+    db.exec("INSERT INTO users (id, username, password_hash) VALUES ('owner','owner','x'),('mod','mod','x'),('reporter','reporter','x');");
+    db.exec("INSERT INTO staff_access (user_id, rank, review_reports, updated_at) VALUES ('mod','moderator',1,'now');");
+    db.exec("INSERT INTO content_reports (id, reporter_id, subject_id, content_type, content_id, title, snapshot, reason, created) VALUES ('r','reporter','owner','character','c','title','snapshot','reason','now');");
+    db.exec(fs.readFileSync(path.join(__dirname, 'migrations', '0016_content_moderation.sql'), 'utf8'));
+    assert.deepEqual({ ...db.prepare("SELECT rank, review_reports, moderate_content FROM staff_access WHERE user_id='mod'").get() }, { rank: 'moderator', review_reports: 1, moderate_content: 0 });
+    assert.equal(db.prepare("SELECT snapshot FROM content_reports WHERE id='r'").get().snapshot, 'snapshot');
+    assert.throws(() => db.prepare("UPDATE staff_access SET review_reports=0, moderate_content=1 WHERE user_id='mod'").run(), /invalid_content_permission/);
+  } finally { db.close(); }
+});
+
+for (const [label, exercise] of [['administration', exerciseAdministration], ['moderation holds', exerciseModeration]]) test(`local ${label} enforces permission boundaries`, async t => {
   const db = openDatabase(':memory:');
   const server = http.createServer(createApp(db));
   await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
   t.after(() => { server.close(); db.close(); });
   const origin = `http://127.0.0.1:${server.address().port}`;
-  await exerciseAdministration((url, options) => fetch(origin + url, options), db);
+  await exercise((url, options) => fetch(origin + url, options), db);
 });
 
-test('Pages administration enforces rank and permission boundaries', async t => {
+for (const [label, exercise] of [['administration', exerciseAdministration], ['moderation holds', exerciseModeration]]) test(`Pages ${label} enforces permission boundaries`, async t => {
   const db = new DatabaseSync(':memory:');
   for (const migration of fs.readdirSync(path.join(__dirname, 'migrations')).filter(f => f.endsWith('.sql')).sort()) db.exec(fs.readFileSync(path.join(__dirname, 'migrations', migration), 'utf8'));
   t.after(() => db.close());
@@ -92,5 +177,5 @@ test('Pages administration enforces rank and permission boundaries', async t => 
   };
   const source = fs.readFileSync(path.join(__dirname, 'dist', '_worker.js'), 'utf8');
   const worker = (await import(`data:text/javascript;base64,${Buffer.from(source).toString('base64')}`)).default;
-  await exerciseAdministration((url, options) => worker.fetch(new Request(`https://example.test${url}`, options), env), db);
+  await exercise((url, options) => worker.fetch(new Request(`https://example.test${url}`, options), env), db);
 });

@@ -118,17 +118,24 @@ gear, builds, achievements, crafting or collections; guild and group reports
 capture the description, not guild-house instructions. Discord community reports
 capture the description and invite URL.
 Reports can outlive deleted listings but are deleted if either account is
-deleted. Enforcement tools and a staffed review process remain incomplete.
+deleted. Staff with the separately granted listing-hold permission can unpublish
+reported character, guild, and Discord listings and later release them. The
+owner can edit a held listing privately and see the hold reason; releasing a
+hold does not republish it. Holds are recorded with reasons, actors and times,
+and are deleted with the listing owner's account. They do not suspend accounts,
+prevent replacement listings, or apply to groups. A staffed review process and
+other enforcement tools remain incomplete.
 Reports can contain private text: restrict database access and moderator roles
 to trusted operators, and establish retention and incident procedures.
 
 Site owners can assign administrator and moderator ranks at `/admin`, with
-separate user-management and report-review permissions. Only owners can manage
+separate user-management, report-review and listing-hold permissions. Listing
+holds also require report-review permission. Only owners can manage
 administrators; administrators with user-management permission can manage
 lower ranks, cannot grant permissions they lack, and cannot edit themselves or
 peers. Changes require the actor's current password and are recorded in
 `staff_audit`. These are website permissions, not ESO guild ranks. The panel
-does not yet suspend users or moderate public content. Owners must be appointed
+does not yet suspend users. Owners must be appointed
 out of band; there is no self-service owner promotion.
 
 After independently verifying an account's identity, a database operator can

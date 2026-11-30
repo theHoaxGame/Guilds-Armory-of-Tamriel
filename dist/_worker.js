@@ -36,10 +36,30 @@ function inboxView(messages, blocks, session, page, hasMore, moderatorsAvailable
   const blocked = blocks.map(b => `<form method="post" action="/messages/unblock">${csrf(session)}<input type="hidden" name="user_id" value="${b.id}"><span>${esc(b.username)}</span> <button class="button secondary">Unblock</button></form>`).join('');
   return `${pageTitle('PRIVATE MESSAGES', 'Your inbox.', 'Your inbox is private to your account. Reported messages are shared with moderators; messages are not end-to-end encrypted.')}<form method="post" action="/messages/send" class="panel form-grid">${csrf(session)}${field('recipient', 'Recipient website username', '', { required: true, max: 40 })}${field('body', 'Message', '', { textarea: true, required: true, max: 2000 })}<button class="button">Send message</button><p class="muted">Up to 20 send attempts per hour. There is no sent-message view. Mark messages read to clear the notification count.</p></form><h2>Received</h2>${cards || notice('No messages on this page.')}<div class="actions">${page > 0 ? `<a href="/messages?page=${page - 1}">Newer messages</a>` : ''}${hasMore ? `<a href="/messages?page=${page + 1}">Older messages</a>` : ''}</div><h2>Blocked users</h2><div class="panel">${blocked || '<p>None.</p>'}</div>`;
 }
-function moderationView(reports, contentReports, session) {
+function moderationView(reports, contentReports, holds, session) {
   const cards = reports.map(r => `<article class="panel"><h2>Message from ${esc(r.sender)} to ${esc(r.reporter)}</h2><p class="muted">Reported ${esc(r.created)}</p><h3>Reported message</h3><p class="preserve">${esc(r.message_body)}</p><h3>Reason</h3><p class="preserve">${esc(r.reason)}</p><form method="post" action="/moderation/${r.id}" class="actions">${csrf(session)}<button class="button" name="status" value="Reviewed">Mark reviewed</button><button class="button secondary" name="status" value="Dismissed">Dismiss</button></form></article>`).join('');
-  const content = contentReports.map(r => `<article class="panel"><h2>${esc(r.content_type)}: ${esc(r.title)}</h2><p>Submitted by ${esc(r.subject)} · Reported by ${esc(r.reporter)}</p><p class="muted">Reported ${esc(r.created)}</p><h3>Snapshot</h3><p class="preserve">${esc(r.snapshot)}</p><h3>Reason</h3><p class="preserve">${esc(r.reason)}</p><form method="post" action="/moderation/content/${r.id}" class="actions">${csrf(session)}<button class="button" name="status" value="Reviewed">Mark reviewed</button><button class="button secondary" name="status" value="Dismissed">Dismiss</button></form></article>`).join('');
-  return `${pageTitle('MODERATION', 'Reports.', 'Reviewing a report does not automatically remove content or restrict accounts.')}<h2>Message reports</h2><div class="profile-list">${cards || notice('No pending message reports.')}</div><h2>Public content reports</h2><div class="profile-list">${content || notice('No pending content reports.')}</div>`;
+  const content = contentReports.map(r => `<article class="panel"><h2>${esc(r.content_type)}: ${esc(r.title)}</h2><p>Submitted by ${esc(r.subject)} ? Reported by ${esc(r.reporter)}</p><p class="muted">Reported ${esc(r.created)}</p><h3>Snapshot</h3><p class="preserve">${esc(r.snapshot)}</p><h3>Reason</h3><p class="preserve">${esc(r.reason)}</p><form method="post" action="/moderation/content/${r.id}" class="actions">${csrf(session)}<button class="button" name="status" value="Reviewed">Mark reviewed</button><button class="button secondary" name="status" value="Dismissed">Dismiss</button></form>${session.can_moderate_content && r.content_type !== 'group' ? `<details><summary>Place listing hold</summary><form method="post" action="/moderation/holds/${r.id}" class="form-grid">${csrf(session)}${field('reason', 'Reason shown to listing owner', '', { textarea: true, required: true, max: 1000 })}${field('password', 'Your current password', '', { type: 'password', required: true, max: 128 })}<p>Unpublishes the listing until a moderator releases the hold. It does not suspend the account.</p><button class="button">Place hold</button></form></details>` : ''}</article>`).join('');
+  const active = holds.map(h => `<article class="panel"><h3>${esc(h.content_type)}: ${esc(h.title || 'Deleted report')}</h3><p>Owner: ${esc(h.subject)} ? Held ${esc(h.created)}</p><p class="preserve">${esc(h.reason)}</p><form method="post" action="/moderation/holds/${h.id}/release" class="form-grid">${csrf(session)}${field('reason', 'Reason for release', '', { textarea: true, required: true, max: 1000 })}${field('password', 'Your current password', '', { type: 'password', required: true, max: 128 })}<p>Releasing does not republish the listing; its owner must choose to publish it.</p><button class="button">Release hold</button></form></article>`).join('');
+  return `${pageTitle('MODERATION', 'Reports.', 'Reviewing a report does not automatically remove content or restrict accounts.')}<h2>Message reports</h2><div class="profile-list">${cards || notice('No pending message reports.')}</div><h2>Public content reports</h2><div class="profile-list">${content || notice('No pending content reports.')}</div>${session.can_moderate_content ? `<h2>Active listing holds</h2><div class="profile-list">${active || notice('No active listing holds available to you.')}</div>` : ''}`;
+}
+const moderationActor = `EXISTS (SELECT 1 FROM staff_access a JOIN users actor ON actor.id=a.user_id JOIN sessions x ON x.user_id=a.user_id
+  WHERE a.user_id=? AND actor.password_hash=? AND x.csrf=? AND x.expires>?
+  AND (a.rank='owner' OR (a.review_reports=1 AND a.moderate_content=1))
+  AND (CASE a.rank WHEN 'owner' THEN 3 WHEN 'administrator' THEN 2 WHEN 'moderator' THEN 1 ELSE 0 END) >
+      COALESCE((SELECT CASE rank WHEN 'owner' THEN 3 WHEN 'administrator' THEN 2 WHEN 'moderator' THEN 1 ELSE 0 END FROM staff_access WHERE user_id=subject_id),0))`;
+const createHoldSql = `INSERT INTO moderation_holds (id, content_type, content_id, subject_id, report_id, actor_id, reason, created)
+  SELECT ?, r.content_type, r.content_id, r.subject_id, r.id, ?, ?, ? FROM content_reports r
+  WHERE r.id=? AND r.status='Pending' AND r.subject_id!=? AND r.reporter_id!=?
+  AND ((r.content_type='character' AND EXISTS (SELECT 1 FROM characters WHERE id=r.content_id AND owner_id=r.subject_id AND is_public=1))
+    OR (r.content_type='guild' AND EXISTS (SELECT 1 FROM guilds WHERE id=r.content_id AND owner_id=r.subject_id AND is_public=1))
+    OR (r.content_type='discord' AND EXISTS (SELECT 1 FROM discord_communities WHERE id=r.content_id AND owner_id=r.subject_id AND is_public=1)))
+  AND NOT EXISTS (SELECT 1 FROM moderation_holds h WHERE h.content_type=r.content_type AND h.content_id=r.content_id AND h.released IS NULL)
+  AND ${moderationActor}`;
+const releaseHoldSql = `UPDATE moderation_holds SET released_by=?, released=?, release_reason=?
+  WHERE id=? AND released IS NULL AND subject_id!=?
+  AND NOT EXISTS (SELECT 1 FROM content_reports r WHERE r.id=moderation_holds.report_id AND r.reporter_id=?) AND ${moderationActor}`;
+function holdNotice(hold) {
+  return hold ? `<div class="panel"><strong>Publication on hold</strong><p class="preserve">${esc(hold.reason)}</p><p>You can edit this listing privately. It cannot be published until staff release the hold.</p></div>` : '';
 }
 const reportTargets = {
   characters: { table: 'characters', type: 'character', title: 'name', snapshot: "account_name || ' · ' || race || ' · ' || class || ' · ' || alliance || ' · ' || title", publicFilter: 'is_public=1' },
@@ -52,21 +72,21 @@ function adminView(users, session, query) {
   const cards = users.map(u => {
     const editable = u.id !== session.id && levels[u.rank] < levels[session.staff_rank];
     const options = ['member', 'moderator', ...(session.staff_rank === 'owner' ? ['administrator'] : [])];
-    const form = editable ? `<form method="post" action="/admin/access" class="form-grid">${csrf(session)}<input type="hidden" name="user_id" value="${esc(u.id)}"><label>Rank<select name="rank">${options.map(rank => `<option value="${rank}" ${rank === u.rank ? 'selected' : ''}>${esc(rank)}</option>`).join('')}</select></label><label class="check"><input type="checkbox" name="manage_users" value="1" ${u.manage_users ? 'checked' : ''}> Manage users and staff access (administrators only)</label><label class="check"><input type="checkbox" name="review_reports" value="1" ${u.review_reports ? 'checked' : ''}> Review reports</label>${field('password', 'Your current password', '', { type: 'password', required: true, max: 128 })}<button class="button">Save permissions</button></form>` : '<p class="muted">Your own account and accounts of equal or higher rank cannot be edited here.</p>';
+    const form = editable ? `<form method="post" action="/admin/access" class="form-grid">${csrf(session)}<input type="hidden" name="user_id" value="${esc(u.id)}"><label>Rank<select name="rank">${options.map(rank => `<option value="${rank}" ${rank === u.rank ? 'selected' : ''}>${esc(rank)}</option>`).join('')}</select></label><label class="check"><input type="checkbox" name="manage_users" value="1" ${u.manage_users ? 'checked' : ''}> Manage users and staff access (administrators only)</label><label class="check"><input type="checkbox" name="review_reports" value="1" ${u.review_reports ? 'checked' : ''}> Review reports</label><label class="check"><input type="checkbox" name="moderate_content" value="1" ${u.moderate_content ? 'checked' : ''}> Place and release listing holds (requires report review)</label>${field('password', 'Your current password', '', { type: 'password', required: true, max: 128 })}<button class="button">Save permissions</button></form>` : '<p class="muted">Your own account and accounts of equal or higher rank cannot be edited here.</p>';
     return `<article class="panel"><h2>${esc(u.username)}</h2><p>Rank: ${esc(u.rank)}</p>${form}</article>`;
   }).join('');
   return `${pageTitle('ADMINISTRATION', 'Manage users.', 'Ranks limit whom staff can manage. Only explicitly granted permissions are available.')}<form method="get" action="/admin" class="panel filters">${field('q', 'Search website username', query, { max: 40 })}<button class="button">Search</button></form><p class="muted">Members have no staff permissions. Administrators may manage only lower ranks and cannot grant permissions they do not have. Owners are appointed outside the site.</p><div class="profile-list">${cards || notice('No users found.')}</div>`;
 }
-const staffUpdateSql = `INSERT INTO staff_access (user_id, rank, manage_users, review_reports, updated_by, updated_at)
-  SELECT target.id, ?, ?, ?, actor.user_id, ? FROM users target JOIN staff_access actor ON actor.user_id=?
+const staffUpdateSql = `INSERT INTO staff_access (user_id, rank, manage_users, review_reports, moderate_content, updated_by, updated_at)
+  SELECT target.id, ?, ?, ?, ?, actor.user_id, ? FROM users target JOIN staff_access actor ON actor.user_id=?
   JOIN users acting ON acting.id=actor.user_id
   WHERE target.id=? AND target.id!=actor.user_id
     AND acting.password_hash=? AND EXISTS (SELECT 1 FROM sessions WHERE user_id=actor.user_id AND csrf=? AND expires>?)
     AND (actor.rank='owner' OR (actor.rank='administrator' AND actor.manage_users=1))
     AND (CASE ? WHEN 'administrator' THEN 2 WHEN 'moderator' THEN 1 ELSE 0 END) < (CASE actor.rank WHEN 'owner' THEN 3 WHEN 'administrator' THEN 2 ELSE 0 END)
     AND COALESCE((SELECT CASE rank WHEN 'owner' THEN 3 WHEN 'administrator' THEN 2 WHEN 'moderator' THEN 1 ELSE 0 END FROM staff_access WHERE user_id=target.id), 0) < (CASE actor.rank WHEN 'owner' THEN 3 WHEN 'administrator' THEN 2 ELSE 0 END)
-    AND (?=0 OR actor.rank='owner' OR actor.review_reports=1)
-  ON CONFLICT(user_id) DO UPDATE SET rank=excluded.rank, manage_users=excluded.manage_users, review_reports=excluded.review_reports, updated_by=excluded.updated_by, updated_at=excluded.updated_at`;
+    AND (?=0 OR actor.rank='owner' OR actor.review_reports=1) AND (?=0 OR actor.rank='owner' OR actor.moderate_content=1)
+  ON CONFLICT(user_id) DO UPDATE SET rank=excluded.rank, manage_users=excluded.manage_users, review_reports=excluded.review_reports, moderate_content=excluded.moderate_content, updated_by=excluded.updated_by, updated_at=excluded.updated_at`;
 
 function layout(title, body, session) {
   return `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><meta name="theme-color" content="#101413"><title>${esc(title)} · Tamriel Community</title><link rel="stylesheet" href="/style.css"></head><body>
@@ -76,7 +96,7 @@ function layout(title, body, session) {
 function privacyNotice() {
   return `<article class="guidelines panel">${pageTitle('YOUR COMMUNITY', 'Beta privacy notice', 'How this beta handles information you choose to share.')}
     <h3>Information you provide</h3><p>We store account credentials as password hashes and store the profile, guild, Discord community, event, group, application, message, bookmark and report information you submit. Do not use your ESO password or share sensitive personal information.</p>
-    <h3>Visibility</h3><p>Published profiles and listings are public; their content can be copied by others. Private character and guild profiles are available to their owners. Applications and messages are stored on the server, not end-to-end encrypted. Authorized reviewers can see reported messages or content snapshots and the report reason. Your saved guilds are private.</p>
+    <h3>Visibility</h3><p>Published profiles and listings are public; their content can be copied by others. Private character and guild profiles are available to their owners. Applications and messages are stored on the server, not end-to-end encrypted. Authorized reviewers can see reported messages or content snapshots and the report reason. Your saved guilds are private. Authorized staff can place listing holds; the owner sees the hold reason. Hold and release records are retained until the listing owner's account is deleted.</p>
     <h3>Hosting and security</h3><p>The beta is hosted by Cloudflare, which processes requests and may collect technical information under its own policies. The site uses a seven-day session cookie for sign-in and stores security and abuse-prevention records. External links lead to independently operated services.</p>
     <h3>Deletion and recovery</h3><p>Signed-in users can delete their account using the footer link. This deletes associated site records, including messages sent and received and reports involving the account, from the active database. Cloudflare point-in-time recovery may retain earlier database states for a limited period, and public content may have been copied elsewhere. Restoring a backup can reintroduce deleted records and requires operator reconciliation.</p>
     <h3>Beta limitations</h3><p>Review and response to reports are not guaranteed. A support contact, formal retention schedule, and complete privacy and legal review have not yet been established. Avoid sharing information you would not want stored on the site.</p></article>`;
@@ -169,7 +189,7 @@ async function sessionFor(request, env) {
   return env.DB.prepare(`SELECT users.id, users.username, users.discord, sessions.csrf,
     (SELECT COUNT(*) FROM private_messages WHERE recipient_id = users.id AND read_at IS NULL) AS unread,
     COALESCE(staff.rank, 'member') AS staff_rank,
-    COALESCE(staff.rank='owner' OR staff.review_reports=1, 0) AS is_moderator,
+    COALESCE(staff.rank='owner' OR staff.review_reports=1, 0) AS is_moderator, COALESCE(staff.rank='owner' OR (staff.review_reports=1 AND staff.moderate_content=1), 0) AS can_moderate_content,
     COALESCE(staff.rank='owner' OR (staff.rank='administrator' AND staff.manage_users=1), 0) AS can_manage_users
     FROM sessions JOIN users ON users.id = sessions.user_id LEFT JOIN staff_access staff ON staff.user_id=users.id
     WHERE sessions.token_hash = ? AND sessions.expires > ?`).bind(tokenHash, Date.now()).first();
@@ -355,7 +375,7 @@ export default {
         if (!session?.can_manage_users) return errorResponse(404, 'Page not found.', session);
         const q = (url.searchParams.get('q') || '').trim().slice(0, 40);
         const users = (await env.DB.prepare(`SELECT u.id, u.username, COALESCE(s.rank,'member') AS rank, COALESCE(s.manage_users,0) AS manage_users,
-          COALESCE(s.review_reports,0) AS review_reports FROM users u LEFT JOIN staff_access s ON s.user_id=u.id
+          COALESCE(s.review_reports,0) AS review_reports, COALESCE(s.moderate_content,0) AS moderate_content FROM users u LEFT JOIN staff_access s ON s.user_id=u.id
           WHERE u.username LIKE ? AND EXISTS (SELECT 1 FROM staff_access a JOIN sessions x ON x.user_id=a.user_id
             WHERE a.user_id=? AND x.csrf=? AND x.expires>? AND (a.rank='owner' OR (a.rank='administrator' AND a.manage_users=1)))
           ORDER BY u.username LIMIT 100`).bind(`%${q}%`, session.id, session.csrf, Date.now()).all()).results;
@@ -373,7 +393,15 @@ export default {
           WHERE r.status='Pending' AND r.subject_id!=? AND r.reporter_id!=?
           AND EXISTS (SELECT 1 FROM staff_access a JOIN sessions x ON x.user_id=a.user_id WHERE a.user_id=? AND x.csrf=? AND x.expires>? AND (a.rank='owner' OR a.review_reports=1))
           ORDER BY r.created, r.id LIMIT 100`).bind(session.id, session.id, session.id, session.csrf, Date.now()).all()).results;
-        return response('Moderation', moderationView(reports, contentReports, session), session);
+        const holds = session.can_moderate_content ? (await env.DB.prepare(`SELECT h.*, r.title, u.username AS subject FROM moderation_holds h
+          JOIN users u ON u.id=h.subject_id LEFT JOIN content_reports r ON r.id=h.report_id
+          WHERE h.released IS NULL AND h.subject_id!=? AND (r.reporter_id IS NULL OR r.reporter_id!=?)
+          AND EXISTS (SELECT 1 FROM staff_access a JOIN sessions x ON x.user_id=a.user_id WHERE a.user_id=? AND x.csrf=? AND x.expires>?
+            AND (a.rank='owner' OR (a.review_reports=1 AND a.moderate_content=1))
+            AND (CASE a.rank WHEN 'owner' THEN 3 WHEN 'administrator' THEN 2 WHEN 'moderator' THEN 1 ELSE 0 END) >
+              COALESCE((SELECT CASE rank WHEN 'owner' THEN 3 WHEN 'administrator' THEN 2 WHEN 'moderator' THEN 1 ELSE 0 END FROM staff_access WHERE user_id=h.subject_id),0))
+          ORDER BY h.created LIMIT 100`).bind(session.id, session.id, session.id, session.csrf, Date.now()).all()).results : [];
+        return response('Moderation', moderationView(reports, contentReports, holds, session), session);
       }
       if (method === 'GET' && path === '/report') {
         if (!session) return errorResponse(401, 'Please sign in first.', session);
@@ -548,7 +576,7 @@ export default {
           const showcases = await env.DB.prepare('SELECT * FROM character_showcases WHERE character_id = ? ORDER BY updated DESC, id').bind(c.id).all();
           return response(c.name, `<a class="back" href="/characters">← All characters</a>${pageTitle(`${c.platform} / ${c.region} · ${c.is_public ? 'PUBLIC' : 'PRIVATE'}`, c.name, `${c.account_name} · ${c.race} · ${c.class} · ${c.alliance}`)}<div class="meta">${esc(c.title)} · Level ${c.level} · ${c.champion_points} CP · Mundus: ${esc(c.mundus)} · Self-reported${c.discord ? ` · Discord: ${esc(c.discord)}` : ''}</div>${owner ? `<div class="actions"><a class="button secondary" href="/characters/${c.id}/edit">Edit profile</a><a class="button" href="/characters/${c.id}/builds/new">Create build</a></div>` : `<div class="actions">${session ? `<a class="button secondary" href="/compare?character=${c.id}">Compare with my character</a>` : '<a class="button secondary" href="/login">Sign in to compare</a>'}<a class="button secondary" href="/messages/compose?character=${c.id}">Send player a message</a></div>`}${equipmentHtml(c, null, equipment.results, owner, session)}${achievementsHtml(c.id, achievements.results, owner, session)}${showcasesHtml(c.id, showcases.results, owner, session)}<section><div class="section-title"><div><span class="eyebrow">WAYS TO PLAY</span><h2>Builds</h2></div></div><div class="profile-list">${buildCards || notice('No builds added yet.')}</div></section>`, session);
         }
-        if (method === 'GET' && tail === 'edit' && session && c.owner_id === session.id) return response('Edit character', `${pageTitle('TAMRIEL ARMORY', 'Edit character.', c.name)}${await characterForm(env, c, session, `/characters/${c.id}/edit`)}`, session);
+        if (method === 'GET' && tail === 'edit' && session && c.owner_id === session.id) return response('Edit character', `${pageTitle('TAMRIEL ARMORY', 'Edit character.', c.name)}${holdNotice(await env.DB.prepare("SELECT reason FROM moderation_holds WHERE content_type='character' AND content_id=? AND subject_id=? AND released IS NULL").bind(c.id, session.id).first())}${await characterForm(env, c, session, `/characters/${c.id}/edit`)}`, session);
         if (method === 'GET' && tail === 'builds/new' && session && c.owner_id === session.id) return response('Create build', `${pageTitle('TAMRIEL ARMORY', 'Create build.', c.name)}${buildForm({}, session, `/characters/${c.id}/builds/new`)}`, session);
         const buildEditMatch = tail.match(/^builds\/([a-f0-9-]+)\/edit$/);
         if (method === 'GET' && buildEditMatch && session && c.owner_id === session.id) {
@@ -603,7 +631,7 @@ export default {
         const entry = await env.DB.prepare('SELECT * FROM discord_communities WHERE id=?').bind(communityMatch[1]).first();
         const owns = session && entry?.owner_id === session.id;
         if (!entry || (!entry.is_public && !owns) || (communityMatch[2] && !owns)) return errorResponse(404, 'Community not found.', session);
-        if (communityMatch[2]) return response('Edit community', `${pageTitle('COMMUNITY DIRECTORY', 'Edit community.', entry.name)}${communityForm(entry, session, path)}`, session);
+        if (communityMatch[2]) return response('Edit community', `${pageTitle('COMMUNITY DIRECTORY', 'Edit community.', entry.name)}${holdNotice(await env.DB.prepare("SELECT reason FROM moderation_holds WHERE content_type='discord' AND content_id=? AND subject_id=? AND released IS NULL").bind(entry.id, session.id).first())}${communityForm(entry, session, path)}`, session);
         return response(entry.name, communityPage(entry, owns, session), session);
       }
       if (method === 'GET' && path === '/guild-bookmarks') {
@@ -631,7 +659,7 @@ export default {
         if (method === 'GET' && tail === 'edit' && session && g.owner_id === session.id) {
           const focusRows = await env.DB.prepare('SELECT focus FROM guild_focuses WHERE guild_id = ?').bind(g.id).all();
           g.focuses = focusRows.results.map(r => r.focus);
-          return response('Edit guild', `${pageTitle('GUILD MANAGEMENT', 'Edit guild.', g.name)}${guildForm(g, session, `/guilds/${g.id}/edit`)}`, session);
+          return response('Edit guild', `${pageTitle('GUILD MANAGEMENT', 'Edit guild.', g.name)}${holdNotice(await env.DB.prepare("SELECT reason FROM moderation_holds WHERE content_type='guild' AND content_id=? AND subject_id=? AND released IS NULL").bind(g.id, session.id).first())}${guildForm(g, session, `/guilds/${g.id}/edit`)}`, session);
         }
       }
       if (method === 'GET' && path === '/guidelines') return response('Community Guidelines', `<article class="guidelines panel">${pageTitle('TAMRIEL COMMUNITY', 'Community Guidelines & Disclaimers', 'Play together. Respect each other. Keep Tamriel welcoming.')}<h3>1. Our Community</h3><p>Tamriel Guilds is independent and built to help ESO players discover guilds, recruit members, find groups and connect respectfully.</p><h3>2. Age and Conduct</h3><p>Users must meet applicable local age requirements and follow a PG-13 standard. Harassment, hate speech, threats, exploitation and impersonation are prohibited.</p><h3>3. Privacy and Safety</h3><p>Do not publish another person's private identifying information. Use good judgment when sharing account details or meeting community members.</p><h3>4. Listings and Moderation</h3><p>Guilds and profiles must be accurate and appropriate. Administrators may remove content or restrict accounts to maintain safety.</p><h3>5. Interaction Disclaimer</h3><p>Tamriel Community is not a party to relationships or interactions between users. All guild, profile and event information is community-submitted and should be independently evaluated.</p><h3>6. Third Parties</h3><p>External services are independently operated and not controlled by this project.</p></article>`, session);
@@ -644,7 +672,7 @@ export default {
         if (!request.headers.get('Content-Type')?.startsWith('application/x-www-form-urlencoded')) return errorResponse(415, 'Unsupported request.', session);
         const params = await bodyParams(request);
 
-        if (['/register', '/login', '/recover', '/account/recovery', '/admin/access'].includes(path)) {
+        if (['/register', '/login', '/recover', '/account/recovery', '/admin/access'].includes(path) || path.startsWith('/moderation/holds/')) {
           const window = Math.floor(Date.now() / 900000);
           const ip = request.headers.get('CF-Connecting-IP') || 'unknown';
           const bucket = await sha256(`${window}:${ip}`);
@@ -718,6 +746,19 @@ export default {
           if (!result.meta.changes) return errorResponse(404, 'Public content not found or already reported.', session);
           return response('Report submitted', `${notice('Report submitted for review.')}<p><a href="/">Return home</a></p>`, session);
         }
+        const holdAction = path.match(/^\/moderation\/holds\/([a-f0-9-]+)(\/release)?$/);
+        if (holdAction) {
+          if (!session.can_moderate_content) return errorResponse(404, 'Page not found.', session);
+          const reason = required(params, 'reason', 1000), password = required(params, 'password', 128);
+          const actor = await env.DB.prepare('SELECT password_hash FROM users WHERE id=?').bind(session.id).first();
+          if (!actor || !await verifyPassword(password, actor.password_hash)) return errorResponse(400, 'Invalid password.', session);
+          const now = new Date().toISOString();
+          const result = holdAction[2]
+            ? await env.DB.prepare(releaseHoldSql).bind(session.id, now, reason, holdAction[1], session.id, session.id, session.id, actor.password_hash, session.csrf, Date.now()).run()
+            : await env.DB.prepare(createHoldSql).bind(crypto.randomUUID(), session.id, reason, now, holdAction[1], session.id, session.id, session.id, actor.password_hash, session.csrf, Date.now()).run();
+          if (!result.meta.changes) return errorResponse(403, 'Hold action unavailable or not permitted.', session);
+          return redirect('/moderation');
+        }
         const contentModeration = path.match(/^\/moderation\/content\/([a-f0-9-]+)$/);
         if (contentModeration) {
           if (!session.is_moderator) return errorResponse(404, 'Page not found.', session);
@@ -731,11 +772,11 @@ export default {
         if (path === '/admin/access') {
           if (!session.can_manage_users) return errorResponse(404, 'Page not found.', session);
           const userId = required(params, 'user_id', 64), rank = choice(params, 'rank', ['member', 'moderator', 'administrator']);
-          const manage = params.get('manage_users') === '1' ? 1 : 0, review = params.get('review_reports') === '1' ? 1 : 0;
-          if ((rank === 'member' && (manage || review)) || (rank === 'moderator' && manage)) return errorResponse(400, 'Invalid permissions for this rank.', session);
+          const manage = params.get('manage_users') === '1' ? 1 : 0, review = params.get('review_reports') === '1' ? 1 : 0, moderate = params.get('moderate_content') === '1' ? 1 : 0;
+          if ((rank === 'member' && (manage || review || moderate)) || (rank === 'moderator' && manage) || (moderate && !review)) return errorResponse(400, 'Invalid permissions for this rank.', session);
           const password = required(params, 'password', 128), actor = await env.DB.prepare('SELECT password_hash FROM users WHERE id=?').bind(session.id).first();
           if (!actor || !(await verifyPassword(password, actor.password_hash))) return errorResponse(400, 'Invalid password.', session);
-          const result = await env.DB.prepare(staffUpdateSql).bind(rank, manage, review, new Date().toISOString(), session.id, userId, actor.password_hash, session.csrf, Date.now(), rank, review).run();
+          const result = await env.DB.prepare(staffUpdateSql).bind(rank, manage, review, moderate, new Date().toISOString(), session.id, userId, actor.password_hash, session.csrf, Date.now(), rank, review, moderate).run();
           if (!result.meta.changes) return errorResponse(403, 'You cannot make this change.', session);
           return response('Permissions updated', `${notice('Permissions updated.')}<p><a href="/admin">Return to administration</a></p>`, session);
         }
@@ -1097,6 +1138,7 @@ export default {
       }
       return errorResponse(404, 'Page not found.', session);
     } catch (error) {
+      if (error.message?.includes('content_on_hold')) return errorResponse(403, 'This listing is on hold and cannot be published.', session);
       if (error instanceof InputError) return errorResponse(400, error.message, session);
       console.error(error);
       return errorResponse(500, 'An unexpected error occurred.', session);
