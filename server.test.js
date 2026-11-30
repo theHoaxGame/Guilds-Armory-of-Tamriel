@@ -25,6 +25,35 @@ test('set counts use shared slots and only the active bar', () => {
   assert.deepEqual(setCounts(items, 'Back'), [['Alpha', 1], ['Beta', 2]]);
 });
 
+test('community guidelines are public and linked', async t => {
+  const db = openDatabase(':memory:');
+  const server = http.createServer(createApp(db));
+  await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
+  t.after(() => { server.close(); db.close(); });
+  const origin = `http://127.0.0.1:${server.address().port}`;
+  const response = await fetch(origin + '/guidelines');
+  assert.equal(response.status, 200);
+  const body = await response.text();
+  assert.match(body, /Community Guidelines, Code of Conduct &amp; Disclaimers/);
+  assert.match(body, /12\. Platform and Interaction Disclaimer/);
+  assert.match(body, /href="\/guidelines">Community guidelines<\/a>/);
+});
+
+test('official art routes are allowlisted and credits are public', async t => {
+  const db = openDatabase(':memory:');
+  const server = http.createServer(createApp(db));
+  await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
+  t.after(() => { server.close(); db.close(); });
+  const origin = `http://127.0.0.1:${server.address().port}`;
+  const credits = await fetch(origin + '/art-credits');
+  assert.equal(credits.status, 200);
+  assert.match(await credits.text(), /Art and visual credits/);
+  const keyArt = await fetch(origin + '/assets/eso/ESO_2025KeyArt.jpg');
+  assert.equal(keyArt.status, 200);
+  assert.equal(keyArt.headers.get('content-type'), 'image/jpeg');
+  assert.equal((await fetch(origin + '/assets/eso/SECRET.txt')).status, 404);
+});
+
 test('database records persist after reopening', t => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'tamriel-armory-test-'));
   t.after(() => fs.rmSync(dir, { recursive: true, force: true }));

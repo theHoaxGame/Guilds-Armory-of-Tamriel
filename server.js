@@ -14,8 +14,14 @@ const regions = ['NA', 'EU'];
 const alliances = ['Aldmeri Dominion', 'Daggerfall Covenant', 'Ebonheart Pact'];
 const classes = ['Arcanist', 'Dragonknight', 'Necromancer', 'Nightblade', 'Sorcerer', 'Templar', 'Warden'];
 const races = ['Altmer', 'Argonian', 'Bosmer', 'Breton', 'Dunmer', 'Imperial', 'Khajiit', 'Nord', 'Orc', 'Redguard'];
+const guildPlatforms = ['PC/Mac', 'Xbox', 'PlayStation'];
+const serverRegions = ['North America', 'Europe'];
+const guildFocuses = ['PvE', 'PvP', 'Trials', 'Dungeons', 'Housing', 'Trading', 'Crafting', 'Social', 'Roleplaying', 'Antiquities', 'Achievement Hunting', 'Fishing', 'New Player Friendly', 'Casual', 'Hardcore / Competitive'];
+const activityLevels = ['Low', 'Moderate', 'Active', 'Very Active'];
+const languages = ['English', 'German', 'French', 'Spanish', 'Dutch', 'Italian', 'Polish', 'Russian', 'Portuguese', 'Japanese', 'Chinese'];
 const maxBody = 64 * 1024;
 const sessionAge = 7 * 24 * 60 * 60;
+const buildCategories = ['Trial DPS', 'Dungeon DPS', 'Solo PvE', 'Tank', 'Healer', 'PvP', 'Battlegrounds', 'Cyrodiil', 'Infinite Archive', 'Overland'];
 
 function openDatabase(filename) {
   const db = new DatabaseSync(filename);
@@ -32,13 +38,21 @@ function openDatabase(filename) {
       id TEXT PRIMARY KEY, owner_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
       name TEXT NOT NULL, account_name TEXT NOT NULL, platform TEXT NOT NULL, region TEXT NOT NULL,
       alliance TEXT NOT NULL, class TEXT NOT NULL, race TEXT NOT NULL,
+      title TEXT NOT NULL DEFAULT '', level INTEGER NOT NULL DEFAULT 50,
+      champion_points INTEGER NOT NULL DEFAULT 0, mundus TEXT NOT NULL DEFAULT '',
+      health INTEGER NOT NULL DEFAULT 0, magicka INTEGER NOT NULL DEFAULT 0, stamina INTEGER NOT NULL DEFAULT 0,
+      portrait TEXT NOT NULL DEFAULT '',
       is_public INTEGER NOT NULL DEFAULT 0, updated TEXT NOT NULL
     );
     CREATE INDEX IF NOT EXISTS characters_public ON characters(is_public, name);
     CREATE TABLE IF NOT EXISTS builds (
       id TEXT PRIMARY KEY, character_id TEXT NOT NULL REFERENCES characters(id) ON DELETE CASCADE,
       name TEXT NOT NULL, skills TEXT NOT NULL, champion_points TEXT NOT NULL,
-      consumables TEXT NOT NULL, rotation TEXT NOT NULL, notes TEXT NOT NULL, updated TEXT NOT NULL
+      consumables TEXT NOT NULL, rotation TEXT NOT NULL, notes TEXT NOT NULL,
+      category TEXT NOT NULL DEFAULT '', mundus TEXT NOT NULL DEFAULT '',
+      food TEXT NOT NULL DEFAULT '', potions TEXT NOT NULL DEFAULT '',
+      attributes TEXT NOT NULL DEFAULT '', strategy TEXT NOT NULL DEFAULT '',
+      updated TEXT NOT NULL
     );
     CREATE TABLE IF NOT EXISTS equipment (
       id TEXT PRIMARY KEY, character_id TEXT NOT NULL REFERENCES characters(id) ON DELETE CASCADE,
@@ -48,6 +62,23 @@ function openDatabase(filename) {
     );
     CREATE UNIQUE INDEX IF NOT EXISTS equipment_current_slot ON equipment(character_id, slot) WHERE build_id IS NULL;
     CREATE UNIQUE INDEX IF NOT EXISTS equipment_build_slot ON equipment(build_id, slot) WHERE build_id IS NOT NULL;`);
+  const characterColumns = [
+    ['title', 'TEXT NOT NULL DEFAULT ""'], ['level', 'INTEGER NOT NULL DEFAULT 50'],
+    ['champion_points', 'INTEGER NOT NULL DEFAULT 0'], ['mundus', 'TEXT NOT NULL DEFAULT ""'],
+    ['health', 'INTEGER NOT NULL DEFAULT 0'], ['magicka', 'INTEGER NOT NULL DEFAULT 0'],
+    ['stamina', 'INTEGER NOT NULL DEFAULT 0'], ['portrait', 'TEXT NOT NULL DEFAULT ""']
+  ];
+  for (const [name, type] of characterColumns) {
+    if (!db.prepare('PRAGMA table_info(characters)').all().some(column => column.name === name)) db.exec(`ALTER TABLE characters ADD COLUMN ${name} ${type}`);
+  }
+  const buildColumns = [
+    ['category', 'TEXT NOT NULL DEFAULT ""'], ['mundus', 'TEXT NOT NULL DEFAULT ""'],
+    ['food', 'TEXT NOT NULL DEFAULT ""'], ['potions', 'TEXT NOT NULL DEFAULT ""'],
+    ['attributes', 'TEXT NOT NULL DEFAULT ""'], ['strategy', 'TEXT NOT NULL DEFAULT ""']
+  ];
+  for (const [name, type] of buildColumns) {
+    if (!db.prepare('PRAGMA table_info(builds)').all().some(column => column.name === name)) db.exec(`ALTER TABLE builds ADD COLUMN ${name} ${type}`);
+  }
   return db;
 }
 
@@ -74,10 +105,34 @@ function csrf(session) { return `<input type="hidden" name="csrf" value="${esc(s
 function layout(title, body, session) {
   return `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>${esc(title)} · Tamriel Armory</title><link rel="stylesheet" href="/style.css"></head><body>
   <header class="topbar"><a class="brand" href="/">✦ <span>TAMRIEL <b>ARMORY</b></span></a><nav aria-label="Main navigation"><a href="/characters">Explore</a>${session ? '<a href="/dashboard">My characters</a>' : '<a href="/login">Sign in</a><a class="nav-button" href="/register">Join the armory</a>'}</nav></header>
-  <main>${body}</main><footer><span>✦ TAMRIEL ARMORY</span><p>An independent community project. Not affiliated with or endorsed by ZeniMax Online Studios or Bethesda. All profiles are self-reported.</p></footer></body></html>`;
+  <main>${body}</main><footer><span>✦ TAMRIEL ARMORY</span><p>An independent community project. Not affiliated with or endorsed by ZeniMax Online Studios or Bethesda. All profiles are self-reported.</p><p><a href="/guidelines">Community guidelines</a> · <a href="/art-credits">Art credits</a></p></footer></body></html>`;
 }
 function notice(text) { return `<p class="notice">${esc(text)}</p>`; }
 function pageTitle(kicker, title, description) { return `<div class="page-heading"><span class="eyebrow">${esc(kicker)}</span><h1>${esc(title)}</h1><p>${esc(description)}</p></div>`; }
+function renderGuidelines(markdown) {
+  const lines = markdown.split(/\r?\n/);
+  let html = '', list = false;
+  const closeList = () => { if (list) { html += '</ul>'; list = false; } };
+  for (const line of lines) {
+    if (/^### /.test(line)) { closeList(); html += `<h3>${esc(line.slice(4))}</h3>`; continue; }
+    if (/^## /.test(line)) { closeList(); html += `<h2>${esc(line.slice(3))}</h2>`; continue; }
+    if (/^# /.test(line)) { closeList(); html += `<div class="guidelines-title">${esc(line.slice(2))}</div>`; continue; }
+    if (/^---$/.test(line)) { closeList(); html += '<hr>'; continue; }
+    if (/^- /.test(line)) {
+      if (!list) { html += '<ul>'; list = true; }
+      let item = esc(line.slice(2));
+      item = item.replace(/\*\*(.+?)\*\*/g, '<strong>$1</strong>');
+      html += `<li>${item}</li>`; continue;
+    }
+    if (!line.trim()) { closeList(); continue; }
+    closeList();
+    let paragraph = esc(line);
+    paragraph = paragraph.replace(/\*\*(.+?)\*\*/g, '<strong>$1</strong>');
+    html += `<p>${paragraph}</p>`;
+  }
+  closeList();
+  return html;
+}
 function stamp(value) { return esc(value.replace('T', ' ').slice(0, 16)) + ' UTC'; }
 function setCounts(items, bar) {
   const counts = new Map();
@@ -103,6 +158,10 @@ function equipmentHtml(items, editable, action, session) {
 function characterForm(c, session, action) {
   return `<form class="panel form-grid" method="post" action="${action}">${csrf(session)}
     ${field('name', 'Character name', c.name, { required: true })}${field('account_name', 'ESO account / display name', c.account_name, { required: true })}
+    ${field('title', 'Character title', c.title)}${field('level', 'Level', c.level || 50, { type: 'number', max: 50 })}
+    ${field('champion_points', 'Champion Points', c.champion_points || 0, { type: 'number', max: 1000 })}${field('mundus', 'Mundus Stone', c.mundus)}
+    ${field('health', 'Health', c.health || 0, { type: 'number', max: 100000 })}${field('magicka', 'Magicka', c.magicka || 0, { type: 'number', max: 100000 })}${field('stamina', 'Stamina', c.stamina || 0, { type: 'number', max: 100000 })}
+    ${field('portrait', 'Portrait URL or image reference', c.portrait)}
     ${select('platform', 'Platform', platforms, c.platform)}${select('region', 'Region', regions, c.region)}
     ${select('alliance', 'Alliance', alliances, c.alliance)}${select('class', 'Class', classes, c.class)}${select('race', 'Race', races, c.race)}
     <label class="check"><input type="checkbox" name="is_public" value="1" ${c.is_public ? 'checked' : ''}> Publish this profile and its builds</label>
@@ -112,7 +171,10 @@ function buildForm(b, session, action) {
   return `<form class="panel form-grid" method="post" action="${action}">${csrf(session)}
     ${field('name', 'Build name', b.name, { required: true })}${field('skills', 'Skills and bars', b.skills, { textarea: true })}
     ${field('champion_points', 'Champion Points', b.champion_points, { textarea: true })}${field('consumables', 'Consumables', b.consumables, { textarea: true })}
-    ${field('rotation', 'Rotation', b.rotation, { textarea: true })}${field('notes', 'Notes', b.notes, { textarea: true })}
+    ${select('category', 'Build category', buildCategories, b.category)}${field('mundus', 'Mundus Stone', b.mundus)}
+    ${field('food', 'Food', b.food)}${field('potions', 'Potions', b.potions)}
+    ${field('attributes', 'Attributes', b.attributes, { textarea: true })}${field('rotation', 'Rotation', b.rotation, { textarea: true })}
+    ${field('strategy', 'Combat strategy', b.strategy, { textarea: true })}${field('notes', 'Notes', b.notes, { textarea: true })}
     <button class="button">Save build</button></form>`;
 }
 function requireText(data, name, max = 120) {
@@ -124,6 +186,14 @@ function optionalText(data, name, max = 120) {
   const v = (data.get(name) || '').trim();
   if (v.length > max) throw new Error(`${name.replaceAll('_', ' ')} is too long.`);
   return v;
+}
+function optionalInteger(data, name, max) {
+  const raw = (data.get(name) || '').trim();
+  if (!raw) return 0;
+  if (!/^\d+$/.test(raw)) throw new Error(`${name.replaceAll('_', ' ')} must be a whole number.`);
+  const value = Number(raw);
+  if (value > max) throw new Error(`${name.replaceAll('_', ' ')} is too large.`);
+  return value;
 }
 function choice(data, name, choices) {
   const v = requireText(data, name);
@@ -185,7 +255,27 @@ function createApp(db, config = {}) {
       if (req.method === 'GET' && p === '/style.css') {
         res.writeHead(200, { 'Content-Type': 'text/css; charset=utf-8', 'X-Content-Type-Options': 'nosniff' }); return res.end(fs.readFileSync(path.join(__dirname, 'style.css')));
       }
+      if (req.method === 'GET' && p.startsWith('/assets/eso/')) {
+        const assets = new Map([
+          ['/assets/eso/ESO_2025KeyArt.jpg', ['image/jpeg', 'ESO_2025KeyArt.jpg']],
+          ['/assets/eso/StoneTexture_BG.jpg', ['image/jpeg', 'StoneTexture_BG.jpg']],
+          ['/assets/eso/ESO_Primary_Wordmark.png', ['image/png', 'ESO_Primary_Wordmark.png']],
+          ['/assets/eso/ESO_lockup_darkbg.png', ['image/png', 'ESO_lockup_darkbg.png']]
+        ]);
+        const asset = assets.get(p);
+        if (!asset) return send(res, 404, notice('Asset not found.'), session);
+        const file = path.join(__dirname, 'public', 'eso', asset[1]);
+        res.writeHead(200, { 'Content-Type': asset[0], 'Cache-Control': 'public, max-age=86400', 'X-Content-Type-Options': 'nosniff' });
+        return res.end(fs.readFileSync(file));
+      }
       if (req.method === 'GET' && p === '/') return send(res, 200, `<section class="hero"><div class="hero-inner"><span class="eyebrow">YOUR STORY, YOUR BUILD</span><h1>Every legend<br><em>has a loadout.</em></h1><p>A home for the characters and builds you create across Tamriel. Share your journey, your way.</p><div class="actions"><a class="button" href="/characters">Explore characters <span>→</span></a><a class="button secondary" href="${session ? '/dashboard' : '/register'}">${session ? 'My characters' : 'Create your armory'}</a></div><div class="hero-note">✦ &nbsp; Community-made &nbsp; · &nbsp; Player-entered &nbsp; · &nbsp; You control privacy</div></div><div class="crest" aria-hidden="true"><div>✧</div><span>THE ARMORY<br>OF TAMRIEL</span></div></section><section class="intro"><span class="eyebrow">BUILT FOR YOUR ADVENTURES</span><h2>Make your mark.</h2><div class="feature-grid"><article><span>01 / DISCOVER</span><h3>Find a character</h3><p>Explore public profiles by name, platform, region and more.</p></article><article><span>02 / EQUIP</span><h3>Inspect the details</h3><p>Record equipment across both weapon bars and see your set counts.</p></article><article><span>03 / CREATE</span><h3>Share your builds</h3><p>Keep skills, Champion Points, rotation and notes in one place.</p></article></div></section>`, session);
+      if (req.method === 'GET' && p === '/guidelines') {
+        const markdown = fs.readFileSync(path.join(__dirname, 'COMMUNITY_GUIDELINES.md'), 'utf8');
+        return send(res, 200, `<article class="guidelines panel">${renderGuidelines(markdown)}</article>`, session);
+      }
+      if (req.method === 'GET' && p === '/art-credits') {
+        return send(res, 200, `<article class="guidelines panel">${pageTitle('CREATOR RESOURCES', 'Art and visual credits', 'Official ESO artwork used with attribution and without claiming endorsement.')}<div class="asset-preview"><img src="/assets/eso/ESO_2025KeyArt.jpg" alt="The Elder Scrolls Online 2025 key art"><p>ESO 2025 key art - official Creator Resources asset.</p></div><h3>Permitted use</h3><p>This project uses the supplied 2025 ESO Creator Resources key art, stone texture and approved ESO wordmark assets solely for an unofficial fan community presentation.</p><p>ESO, ZeniMax Online Studios, Bethesda and their logos and artwork are third-party trademarks and copyrighted properties. Tamriel Armory and Tamriel Guilds are independent projects and are not affiliated with or endorsed by ZeniMax or Bethesda.</p><h3>Included assets</h3><ul><li>ESO 2025 key art</li><li>Stone texture background</li><li>ESO primary wordmark</li><li>ESO dark-background lockup</li></ul><p class="muted">Brand-lockup and key-art use remains subject to the included 2025 ESO Brand Guide and applicable ESO terms.</p></article>`, session);
+      }
       if (req.method === 'GET' && p === '/characters') {
         const values = ['q', 'platform', 'region', 'alliance', 'class', 'race'].map(k => (url.searchParams.get(k) || '').trim().slice(0, 120));
         const [q, platform, region, alliance, klass, race] = values;
@@ -214,12 +304,22 @@ function createApp(db, config = {}) {
         const base = `/characters/${c.id}`;
         if (req.method === 'GET' && !tail) {
           const builds = db.prepare('SELECT * FROM builds WHERE character_id = ? ORDER BY updated DESC').all(c.id);
-          return send(res, 200, `<a class="back" href="/characters">← All characters</a>${pageTitle(`${c.platform} / ${c.region} · ${c.is_public ? 'PUBLIC' : 'PRIVATE'}`, c.name, `${c.account_name} · ${c.race} · ${c.class} · ${c.alliance}`)}<div class="meta">Self-reported · Updated ${stamp(c.updated)}${c.discord ? ` · Discord: ${esc(c.discord)}` : ''}</div>${isOwner ? `<div class="actions"><a class="button secondary" href="${base}/edit">Edit profile</a><a class="button" href="${base}/builds/new">Create build</a><a class="button secondary" href="${base}/delete">Delete character</a></div>` : ''}${equipmentHtml(equipment(c, null), isOwner, base, session)}<section><div class="section-title"><div><span class="eyebrow">WAYS TO PLAY</span><h2>Builds</h2></div></div><div class="profile-list">${builds.map(b => `<a class="profile-card" href="${base}/builds/${b.id}"><span class="avatar">✦</span><div><h3>${esc(b.name)}</h3><p>Updated ${stamp(b.updated)}</p></div><b>↗</b></a>`).join('') || notice('No builds added yet.')}</div></section>`, session);
+          const characterMeta = [
+            c.title ? esc(c.title) : null, `Level ${c.level}`, `${c.champion_points} Champion Points`,
+            c.mundus ? `Mundus: ${esc(c.mundus)}` : null,
+            c.health || c.magicka || c.stamina ? `Attributes ${c.health}/${c.magicka}/${c.stamina}` : null
+          ].filter(Boolean).join(' · ');
+          return send(res, 200, `<a class="back" href="/characters">← All characters</a>${pageTitle(`${c.platform} / ${c.region} · ${c.is_public ? 'PUBLIC' : 'PRIVATE'}`, c.name, `${c.account_name} · ${c.race} · ${c.class} · ${c.alliance}`)}<div class="meta">${esc(characterMeta)} · Self-reported · Updated ${stamp(c.updated)}${c.discord ? ` · Discord: ${esc(c.discord)}` : ''}</div>${isOwner ? `<div class="actions"><a class="button secondary" href="${base}/edit">Edit profile</a><a class="button" href="${base}/builds/new">Create build</a><a class="button secondary" href="${base}/delete">Delete character</a></div>` : ''}${equipmentHtml(equipment(c, null), isOwner, base, session)}<section><div class="section-title"><div><span class="eyebrow">WAYS TO PLAY</span><h2>Builds</h2></div></div><div class="profile-list">${builds.map(b => `<a class="profile-card" href="${base}/builds/${b.id}"><span class="avatar">✦</span><div><h3>${esc(b.name)}</h3><p>${esc(b.category || 'Build')} · Updated ${stamp(b.updated)}</p></div><b>↗</b></a>`).join('') || notice('No builds added yet.')}</div></section>`, session);
         }
         if (req.method === 'GET' && tail === 'edit' && isOwner) return send(res, 200, `${pageTitle('YOUR ARMORY', 'Edit character.', 'Changes are saved to this self-reported profile.')}${characterForm(c, session, base + '/edit')}`, session);
         if (req.method === 'GET' && tail === 'builds/new' && isOwner) return send(res, 200, `${pageTitle('YOUR ARMORY', 'Create a build.', 'Builds follow their character’s privacy setting.')}${buildForm({}, session, base + '/builds/new')}`, session);
         if (req.method === 'GET' && build && !bm[2]) {
-          const details = [['Skills and bars', build.skills], ['Champion Points', build.champion_points], ['Consumables', build.consumables], ['Rotation', build.rotation], ['Notes', build.notes]].map(([label, text]) => `<article class="panel"><h3>${esc(label)}</h3><p class="preserve">${esc(text || 'Not entered')}</p></article>`).join('');
+          const details = [
+            ['Category', build.category], ['Mundus Stone', build.mundus], ['Skills and bars', build.skills],
+            ['Champion Points', build.champion_points], ['Food', build.food], ['Potions', build.potions],
+            ['Attributes', build.attributes], ['Consumables', build.consumables], ['Rotation', build.rotation],
+            ['Combat strategy', build.strategy], ['Notes', build.notes]
+          ].map(([label, text]) => `<article class="panel"><h3>${esc(label)}</h3><p class="preserve">${esc(text || 'Not entered')}</p></article>`).join('');
           return send(res, 200, `<a class="back" href="${base}">← ${esc(c.name)}</a>${pageTitle('CHARACTER BUILD', build.name, `A build by ${c.name}`)}<div class="meta">Self-reported · Updated ${stamp(build.updated)} · ${c.is_public ? 'Public' : 'Private'}</div>${isOwner ? `<div class="actions"><a class="button secondary" href="${base}/builds/${build.id}/edit">Edit build</a><a class="button secondary" href="${base}/builds/${build.id}/delete">Delete build</a></div>` : ''}<div class="details-grid">${details}</div>${equipmentHtml(equipment(c, build.id), isOwner, `${base}/builds/${build.id}`, session)}`, session);
         }
         if (req.method === 'GET' && build && bm[2] === 'edit' && isOwner) return send(res, 200, `${pageTitle('YOUR ARMORY', 'Edit build.', build.name)}${buildForm(build, session, `${base}/builds/${build.id}/edit`)}`, session);
@@ -263,10 +363,18 @@ function createApp(db, config = {}) {
         if (p === '/characters/new' || (match && match[2] === 'edit')) {
           const c = match ? character(match[1], session) : null;
           if (match && !owner(c, session)) return send(res, 404, notice('Page not found.'), session);
-          const values = [requireText(data, 'name'), requireText(data, 'account_name'), choice(data, 'platform', platforms), choice(data, 'region', regions), choice(data, 'alliance', alliances), choice(data, 'class', classes), choice(data, 'race', races), data.get('is_public') === '1' ? 1 : 0, new Date().toISOString()];
+          const values = [
+            requireText(data, 'name'), requireText(data, 'account_name'),
+            choice(data, 'platform', platforms), choice(data, 'region', regions),
+            choice(data, 'alliance', alliances), choice(data, 'class', classes), choice(data, 'race', races),
+            optionalText(data, 'title'), optionalInteger(data, 'level', 50), optionalInteger(data, 'champion_points', 3600),
+            optionalText(data, 'mundus'), optionalInteger(data, 'health', 100000), optionalInteger(data, 'magicka', 100000),
+            optionalInteger(data, 'stamina', 100000), optionalText(data, 'portrait', 2048),
+            data.get('is_public') === '1' ? 1 : 0, new Date().toISOString()
+          ];
           const id = c ? c.id : crypto.randomUUID();
-          if (c) db.prepare('UPDATE characters SET name=?, account_name=?, platform=?, region=?, alliance=?, class=?, race=?, is_public=?, updated=? WHERE id=? AND owner_id=?').run(...values, id, session.id);
-          else db.prepare('INSERT INTO characters (name, account_name, platform, region, alliance, class, race, is_public, updated, id, owner_id) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)').run(...values, id, session.id);
+          if (c) db.prepare('UPDATE characters SET name=?, account_name=?, platform=?, region=?, alliance=?, class=?, race=?, title=?, level=?, champion_points=?, mundus=?, health=?, magicka=?, stamina=?, portrait=?, is_public=?, updated=? WHERE id=? AND owner_id=?').run(...values, id, session.id);
+          else db.prepare('INSERT INTO characters (name, account_name, platform, region, alliance, class, race, title, level, champion_points, mundus, health, magicka, stamina, portrait, is_public, updated, id, owner_id) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)').run(...values, id, session.id);
           return redirect(res, `/characters/${id}`);
         }
         if (match) {
@@ -279,10 +387,16 @@ function createApp(db, config = {}) {
           if (tail === 'delete') { db.prepare('DELETE FROM characters WHERE id=? AND owner_id=?').run(c.id, session.id); return redirect(res, '/dashboard'); }
           if (b && bm[2] === 'delete') { db.prepare('DELETE FROM builds WHERE id=? AND character_id=?').run(b.id, c.id); return redirect(res, base); }
           if (tail === 'builds/new' || (b && bm[2] === 'edit')) {
-            const values = [requireText(data, 'name'), ...['skills', 'champion_points', 'consumables', 'rotation', 'notes'].map(k => optionalText(data, k, 4000)), new Date().toISOString()];
+            const category = (data.get('category') || '').trim();
+            if (category && !buildCategories.includes(category)) throw new Error('Invalid build category.');
+            const values = [
+              requireText(data, 'name'), ...['skills', 'champion_points', 'consumables', 'rotation', 'notes'].map(k => optionalText(data, k, 4000)),
+              category, optionalText(data, 'mundus'), optionalText(data, 'food'), optionalText(data, 'potions'),
+              optionalText(data, 'attributes', 4000), optionalText(data, 'strategy', 4000), new Date().toISOString()
+            ];
             const id = b ? b.id : crypto.randomUUID();
-            if (b) db.prepare('UPDATE builds SET name=?, skills=?, champion_points=?, consumables=?, rotation=?, notes=?, updated=? WHERE id=? AND character_id=?').run(...values, id, c.id);
-            else db.prepare('INSERT INTO builds (name, skills, champion_points, consumables, rotation, notes, updated, id, character_id) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)').run(...values, id, c.id);
+            if (b) db.prepare('UPDATE builds SET name=?, skills=?, champion_points=?, consumables=?, rotation=?, notes=?, category=?, mundus=?, food=?, potions=?, attributes=?, strategy=?, updated=? WHERE id=? AND character_id=?').run(...values, id, c.id);
+            else db.prepare('INSERT INTO builds (name, skills, champion_points, consumables, rotation, notes, category, mundus, food, potions, attributes, strategy, updated, id, character_id) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)').run(...values, id, c.id);
             return redirect(res, `${base}/builds/${id}`);
           }
           const gearAction = b ? bm[2] : tail;

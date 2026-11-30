@@ -57,3 +57,20 @@ include [UESP's guild overview](https://en.uesp.net/wiki/Online:Guilds),
 [sets](https://eso-hub.com/en/sets/), [Pithka's Achievement Tracker](https://www.esoui.com/downloads/info2892-PithkasAchievementTracker.html),
 and [another ESOUI add-on](https://www.esoui.com/downloads/fileinfo.php?id=3648).
 Links are research references, not permission to reuse their content or data.
+
+## Official ESO creator assets
+
+The `public/eso` directory contains a selected set of assets supplied by the
+ESO Community creator-resources package:
+
+- ESO 2025 key art
+- ESO stone texture background
+- ESO primary wordmark
+- ESO dark-background lockup
+
+These assets are used only to support an independent, clearly unofficial
+presentation. The application footer and `/art-credits` page state that it is
+not affiliated with or endorsed by ZeniMax Online Studios or Bethesda. The
+assets remain subject to the included 2025 ESO Brand Guide and applicable ESO
+terms. Official logos and key art must not be presented as the application's own
+brand or as evidence of endorsement.
