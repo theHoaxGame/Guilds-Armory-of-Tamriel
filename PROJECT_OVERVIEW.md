@@ -67,7 +67,8 @@ patch notes before balancing, set, skill or update-sensitive data is published.
   profiles, directory and private owner-reviewed applications exist).
 - Player recruitment cards.
 - Officer recruitment dashboards and notifications.
-- Events and event registration.
+- Event editing, officer management, notifications and role-specific limits
+  (guild-owned events, registration and capacity waitlists exist).
 - Group finder, waitlists and role selection.
 - Guild rankings and leaderboards.
 - Guild management roles and officer permissions.

@@ -62,6 +62,10 @@ Guild listings support private applications: signed-in users can submit or
 withdraw a pending application, and listing owners can accept or decline it.
 Decisions do not change in-game membership. Officer roles, notifications and
 other recruitment workflows are not implemented.
+Guild owners can create and delete events, and signed-in users can register
+with a role or cancel. Capacity-based waitlist positions update automatically;
+no notifications are sent. Times are entered and displayed in UTC. Event
+editing, officer management and role-specific capacity limits are not included.
 A proposed PC/Mac add-on would
 export on demand (potentially by QR code or copy/paste) and require user review
 before publication; feasibility and rights have not been established.

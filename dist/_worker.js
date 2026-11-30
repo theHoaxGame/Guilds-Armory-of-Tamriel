@@ -6,6 +6,7 @@ const races = ['Altmer', 'Argonian', 'Bosmer', 'Breton', 'Dunmer', 'Imperial', '
 const guildPlatforms = ['PC/Mac', 'Xbox', 'PlayStation'];
 const activities = ['Low', 'Moderate', 'Active', 'Very Active'];
 const recruitment = ['Open', 'Limited', 'Closed'];
+const eventRoles = ['Damage', 'Tank', 'Healer', 'Flexible'];
 const guildFocuses = ['PvE', 'PvP', 'Trials', 'Dungeons', 'Housing', 'Trading', 'Crafting', 'Social', 'Roleplaying', 'Antiquities', 'Achievement Hunting', 'Fishing', 'New Player Friendly', 'Casual', 'Hardcore / Competitive'];
 const buildCategories = ['Trial DPS', 'Dungeon DPS', 'Solo PvE', 'Tank', 'Healer', 'PvP', 'Battlegrounds', 'Cyrodiil', 'Infinite Archive', 'Overland'];
 const equipmentSlots = ['Head', 'Shoulders', 'Chest', 'Hands', 'Waist', 'Legs', 'Feet', 'Neck', 'Ring 1', 'Ring 2', 'Front main hand', 'Front off hand', 'Back main hand', 'Back off hand'];
@@ -28,7 +29,7 @@ function csrf(session) { return `<input type="hidden" name="csrf" value="${esc(s
 
 function layout(title, body, session) {
   return `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><meta name="theme-color" content="#101413"><title>${esc(title)} · Tamriel Community</title><link rel="stylesheet" href="/style.css"></head><body>
-  <header class="topbar"><a class="brand" href="/">✦ <span>TAMRIEL <b>COMMUNITY</b></span></a><nav aria-label="Main navigation"><a href="/characters">Armory</a><a href="/guilds">Guilds</a>${session ? '<a href="/applications">Applications</a><a href="/recruitment">Recruitment</a><a href="/dashboard">My account</a>' : '<a href="/login">Sign in</a><a class="nav-button" href="/register">Join</a>'}</nav></header>
+  <header class="topbar"><a class="brand" href="/">✦ <span>TAMRIEL <b>COMMUNITY</b></span></a><nav aria-label="Main navigation"><a href="/characters">Armory</a><a href="/guilds">Guilds</a><a href="/events">Events</a>${session ? '<a href="/applications">Applications</a><a href="/recruitment">Recruitment</a><a href="/dashboard">My account</a>' : '<a href="/login">Sign in</a><a class="nav-button" href="/register">Join</a>'}</nav></header>
   <main>${body}</main><footer><span>✦ TAMRIEL COMMUNITY</span><p>An independent community project. Not affiliated with or endorsed by ZeniMax Online Studios or Bethesda. Profiles and guild listings are user-submitted.</p><p><a href="/guidelines">Community guidelines</a> · <a href="/art-credits">Art credits</a>${session ? ' · <a href="/account/delete">Delete account</a>' : ''}</p></footer></body></html>`;
 }
 
@@ -100,6 +101,13 @@ function choice(params, name, values) {
   const value = required(params, name);
   if (!values.includes(value)) throw new InputError(`Invalid ${name}.`);
   return value;
+}
+function eventStart(params) {
+  const value = required(params, 'starts_at', 16);
+  if (!/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}$/.test(value)) throw new InputError('Invalid event date.');
+  const date = new Date(`${value}:00.000Z`);
+  if (!Number.isFinite(date.getTime()) || date.toISOString().slice(0, 16) !== value || date.getTime() <= Date.now()) throw new InputError('Event date must be a valid future UTC time.');
+  return date.toISOString();
 }
 
 async function sessionFor(request, env) {
@@ -247,7 +255,7 @@ export default {
         return response('My applications', `${pageTitle('TAMRIEL GUILDS', 'My applications.', 'Apply to a public guild and check your application status.')}<div class="details-grid">${cards || notice('No applications yet.')}</div><h2>Apply to a guild</h2>${form}`, session);
       }
       if (method === 'GET' && path === '/account/delete' && session) {
-        return response('Delete account', `${pageTitle('ACCOUNT', 'Delete your account?', 'This cannot be undone.')}<div class="panel"><p>This permanently deletes your account, sessions, characters, builds, equipment, achievements, guild listings and applications. Applications submitted to your guild listings will also be deleted.</p><form method="post" action="/account/delete" class="form-grid">${csrf(session)}${field('confirmation', 'Type DELETE to confirm', '', { required: true })}<div class="actions"><button class="button">Permanently delete account</button><a class="button secondary" href="/dashboard">Cancel</a></div></form></div>`, session);
+        return response('Delete account', `${pageTitle('ACCOUNT', 'Delete your account?', 'This cannot be undone.')}<div class="panel"><p>This permanently deletes your account, sessions, characters, builds, equipment, achievements, guild listings, events and registrations, and applications. Applications and registrations submitted to your guild listings and events will also be deleted.</p><form method="post" action="/account/delete" class="form-grid">${csrf(session)}${field('confirmation', 'Type DELETE to confirm', '', { required: true })}<div class="actions"><button class="button">Permanently delete account</button><a class="button secondary" href="/dashboard">Cancel</a></div></form></div>`, session);
       }
       if (method === 'GET' && path === '/recruitment' && session) {
         const applications = await env.DB.prepare(`SELECT a.*, g.name AS guild_name, u.username FROM guild_applications a
@@ -255,6 +263,36 @@ export default {
           WHERE g.owner_id = ? ORDER BY a.updated DESC`).bind(session.id).all();
         const cards = applications.results.map(a => `<article class="panel"><h3>${esc(a.guild_name)} · ${esc(a.username)}</h3><p>Status: ${esc(a.status)} · Updated ${stamp(a.updated)} UTC</p><p class="preserve">${esc(a.message)}</p>${a.status === 'Pending' ? `<form method="post" action="/applications/${a.id}/decision" class="actions">${csrf(session)}<button class="button" name="decision" value="Accepted">Accept</button><button class="button secondary" name="decision" value="Declined">Decline</button></form>` : ''}</article>`).join('');
         return response('Recruitment', `${pageTitle('GUILD MANAGEMENT', 'Recruitment.', 'Only the listing owner can review applications. Decisions do not add players in ESO.')}<div class="details-grid">${cards || notice('No applications for your guilds.')}</div>`, session);
+      }
+      if (method === 'GET' && path === '/events') {
+        const events = await env.DB.prepare(`SELECT e.*, g.name AS guild_name FROM guild_events e JOIN guilds g ON g.id=e.guild_id
+          WHERE (g.is_public=1 OR g.owner_id=?) AND e.starts_at>? ORDER BY e.starts_at LIMIT 100`).bind(session?.id || '', new Date().toISOString()).all();
+        const cards = events.results.map(e => `<a class="profile-card" href="/events/${e.id}"><div><h3>${esc(e.name)}</h3><p>${esc(e.guild_name)} · ${stamp(e.starts_at)} UTC · ${e.capacity} places</p></div><b>↗</b></a>`).join('');
+        return response('Events', `${pageTitle('TAMRIEL GUILDS', 'Upcoming events.', 'Community-hosted events and waitlists. Times are UTC.')}<div class="actions">${session ? '<a class="button" href="/events/new">Create event</a><a class="button secondary" href="/events/mine">My registrations</a>' : '<a class="button" href="/login">Sign in to register</a>'}</div><div class="profile-list">${cards || notice('No upcoming events.')}</div>`, session);
+      }
+      if (method === 'GET' && path === '/events/new' && session) {
+        const guilds = await env.DB.prepare('SELECT id, name FROM guilds WHERE owner_id=? ORDER BY name').bind(session.id).all();
+        const form = guilds.results.length ? `<form class="panel form-grid" method="post" action="/events/new">${csrf(session)}<label>Guild<select name="guild_id">${guilds.results.map(g => `<option value="${esc(g.id)}">${esc(g.name)}</option>`).join('')}</select></label>${field('name', 'Event name', '', { required: true })}${field('description', 'Description', '', { textarea: true, max: 2000 })}${field('starts_at', 'Start time (UTC)', '', { type: 'datetime-local', required: true })}${field('capacity', 'Capacity (1–100)', '12', { type: 'number', required: true })}<p class="muted full">Events appear publicly only while the guild listing is public. Players beyond capacity join a first-come waitlist.</p><button class="button">Create event</button></form>` : notice('Create a guild listing before adding an event.');
+        return response('Create event', `${pageTitle('GUILD MANAGEMENT', 'Create event.', 'Times are entered in UTC.')}${form}`, session);
+      }
+      if (method === 'GET' && path === '/events/mine' && session) {
+        const registrations = await env.DB.prepare(`SELECT e.id, e.name, e.starts_at, e.capacity, g.name AS guild_name, r.role,
+          (SELECT COUNT(*) FROM event_registrations earlier WHERE earlier.event_id=r.event_id AND earlier.sequence<=r.sequence) AS position
+          FROM event_registrations r JOIN guild_events e ON e.id=r.event_id JOIN guilds g ON g.id=e.guild_id
+          WHERE r.user_id=? ORDER BY e.starts_at`).bind(session.id).all();
+        const cards = registrations.results.map(r => `<article class="panel"><h3>${esc(r.name)}</h3><p>${esc(r.guild_name)} · ${stamp(r.starts_at)} UTC · ${esc(r.role)}</p><p>${r.position <= r.capacity ? 'Registered' : `Waitlisted · position ${r.position - r.capacity}`}</p><form method="post" action="/events/${r.id}/cancel">${csrf(session)}<button class="button secondary">Cancel registration</button></form></article>`).join('');
+        return response('My event registrations', `${pageTitle('TAMRIEL GUILDS', 'My registrations.', 'Your status updates automatically when someone ahead of you cancels; no notifications are sent.')}<div class="details-grid">${cards || notice('No event registrations.')}</div>`, session);
+      }
+      const eventMatch = path.match(/^\/events\/([a-f0-9-]+)$/);
+      if (method === 'GET' && eventMatch) {
+        const e = await env.DB.prepare(`SELECT e.*, g.name AS guild_name, g.owner_id, g.is_public FROM guild_events e JOIN guilds g ON g.id=e.guild_id WHERE e.id=?`).bind(eventMatch[1]).first();
+        if (!e || (!e.is_public && e.owner_id !== session?.id)) return errorResponse(404, 'Event not found.', session);
+        const registrations = await env.DB.prepare(`SELECT r.*, u.username FROM event_registrations r JOIN users u ON u.id=r.user_id WHERE r.event_id=? ORDER BY r.sequence`).bind(e.id).all();
+        const index = registrations.results.findIndex(r => r.user_id === session?.id);
+        const owner = session && session.id === e.owner_id;
+        const roster = owner ? `<h2>Registrations</h2>${registrations.results.map((r, i) => `<p>${esc(r.username)} · ${esc(r.role)} · ${i < e.capacity ? 'Registered' : `Waitlist ${i + 1 - e.capacity}`}</p>`).join('') || notice('No registrations yet.')}<form method="post" action="/events/${e.id}/delete">${csrf(session)}<label class="check"><input type="checkbox" name="confirm" value="1" required> Permanently delete this event and its registrations</label><button class="button secondary">Delete event</button></form>` : '';
+        const signup = session && e.is_public && e.starts_at > new Date().toISOString() ? `<form method="post" action="/events/${e.id}/register" class="panel form-grid">${csrf(session)}${select('role', 'Role', eventRoles, index >= 0 ? registrations.results[index].role : 'Flexible')}<button class="button">${index >= 0 ? 'Update role' : 'Register'}</button></form>` : '';
+        return response(e.name, `${pageTitle('GUILD EVENT', e.name, `${e.guild_name} · ${stamp(e.starts_at)} UTC`)}<div class="panel"><p class="preserve">${esc(e.description)}</p><p>Capacity: ${e.capacity} · Registrations: ${registrations.results.length}</p>${index >= 0 ? `<p>${index < e.capacity ? 'Registered' : `Waitlisted · position ${index + 1 - e.capacity}`}</p><a href="/events/mine">Manage registration</a>` : ''}</div>${signup}${roster}`, session);
       }
       if (method === 'GET' && path === '/characters') {
         const q = (url.searchParams.get('q') || '').trim();
@@ -394,6 +432,33 @@ export default {
           if (params.get('confirmation') !== 'DELETE') return errorResponse(400, 'Type DELETE to confirm account deletion.', session);
           await env.DB.prepare('DELETE FROM users WHERE id = ?').bind(session.id).run();
           return redirect('/', 'tamriel_session=; HttpOnly; Secure; SameSite=Lax; Path=/; Max-Age=0');
+        }
+        if (path === '/events/new') {
+          const guildId = required(params, 'guild_id', 64), capacity = integer(params, 'capacity', 100);
+          if (!capacity) throw new InputError('Capacity must be between 1 and 100.');
+          const id = crypto.randomUUID();
+          const result = await env.DB.prepare(`INSERT INTO guild_events (id, guild_id, name, description, starts_at, capacity, created)
+            SELECT ?, id, ?, ?, ?, ?, ? FROM guilds WHERE id=? AND owner_id=?`).bind(id, required(params, 'name'), optional(params, 'description', 2000), eventStart(params), capacity, new Date().toISOString(), guildId, session.id).run();
+          if (!result.meta.changes) return errorResponse(404, 'Guild not found.', session);
+          return redirect(`/events/${id}`);
+        }
+        const eventAction = path.match(/^\/events\/([a-f0-9-]+)\/(register|cancel|delete)$/);
+        if (eventAction) {
+          const [, id, action] = eventAction;
+          let result;
+          if (action === 'register') {
+            result = await env.DB.prepare(`INSERT INTO event_registrations (event_id, user_id, role, created)
+              SELECT e.id, ?, ?, ? FROM guild_events e JOIN guilds g ON g.id=e.guild_id
+              WHERE e.id=? AND g.is_public=1 AND e.starts_at>?
+              ON CONFLICT(event_id, user_id) DO UPDATE SET role=excluded.role`).bind(session.id, choice(params, 'role', eventRoles), new Date().toISOString(), id, new Date().toISOString()).run();
+          } else if (action === 'cancel') {
+            result = await env.DB.prepare('DELETE FROM event_registrations WHERE event_id=? AND user_id=?').bind(id, session.id).run();
+          } else {
+            if (params.get('confirm') !== '1') throw new InputError('Confirm event deletion.');
+            result = await env.DB.prepare('DELETE FROM guild_events WHERE id=? AND guild_id IN (SELECT id FROM guilds WHERE owner_id=?)').bind(id, session.id).run();
+          }
+          if (!result.meta.changes) return errorResponse(404, 'Event or registration not found.', session);
+          return redirect(action === 'register' ? `/events/${id}` : action === 'cancel' ? '/events/mine' : '/events');
         }
         if (path === '/applications') {
           const guildId = required(params, 'guild_id', 64);

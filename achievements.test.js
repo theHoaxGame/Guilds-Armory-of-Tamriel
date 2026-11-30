@@ -104,6 +104,27 @@ async function exerciseRecruitment(request) {
   assert.equal((await post(`/applications/${applicationId}/decision`, { csrf: owner.csrf, decision: 'Accepted' }, owner.cookie)).status, 303);
   assert.match((await get('/applications', applicant.cookie)).text, /Accepted/);
   assert.equal((await post(`/applications/${applicationId}/withdraw`, { csrf: applicant.csrf }, applicant.cookie)).status, 404);
+  const startsAt = new Date(Date.now() + 86400000 * 10).toISOString().slice(0, 16);
+  const eventData = { csrf: owner.csrf, guild_id: guildId, name: 'Private roster test', starts_at: startsAt, capacity: '1' };
+  assert.equal((await post('/events/new', { ...eventData, starts_at: '2025-02-31T12:00' }, owner.cookie)).status, 400);
+  assert.equal((await post('/events/new', { ...eventData, csrf: outsider.csrf }, outsider.cookie)).status, 404);
+  const event = await post('/events/new', eventData, owner.cookie);
+  assert.equal(event.status, 303);
+  assert.equal((await post(`${event.location}/register`, { csrf: applicant.csrf, role: 'Tank' }, applicant.cookie)).status, 303);
+  assert.equal((await post(`${event.location}/register`, { csrf: outsider.csrf, role: 'Healer' }, outsider.cookie)).status, 303);
+  assert.match((await get('/events/mine', outsider.cookie)).text, /Waitlisted · position 1/);
+  assert.doesNotMatch((await get(event.location)).text, /applicant · Tank/);
+  assert.match((await get(event.location, owner.cookie)).text, /applicant · Tank · Registered/);
+  assert.equal((await post(`${event.location}/register`, { csrf: outsider.csrf, role: 'Flexible' }, outsider.cookie)).status, 303);
+  assert.match((await get('/events/mine', outsider.cookie)).text, /Waitlisted · position 1/);
+  assert.equal((await post(`${event.location}/cancel`, { csrf: applicant.csrf }, applicant.cookie)).status, 303);
+  assert.match((await get('/events/mine', outsider.cookie)).text, /Registered/);
+  assert.equal((await post(`${event.location}/delete`, { csrf: outsider.csrf, confirm: '1' }, outsider.cookie)).status, 404);
+  assert.equal((await post(`${guild.location}/edit`, { ...guildData, is_public: '0' }, owner.cookie)).status, 303);
+  assert.equal((await get(event.location, outsider.cookie)).status, 404);
+  assert.equal((await post(`${event.location}/register`, { csrf: applicant.csrf, role: 'Tank' }, applicant.cookie)).status, 404);
+  assert.equal((await post(`${event.location}/cancel`, { csrf: outsider.csrf }, outsider.cookie)).status, 303);
+  assert.equal((await post(`${event.location}/delete`, { csrf: owner.csrf, confirm: '1' }, owner.cookie)).status, 303);
   assert.equal((await post(`${guild.location}/edit`, { ...guildData, recruitment: 'Closed' }, owner.cookie)).status, 303);
   assert.equal((await post('/applications', { ...data, csrf: outsider.csrf }, outsider.cookie)).status, 400);
   assert.equal((await post('/account/delete', { csrf: 'bad', confirmation: 'DELETE' }, applicant.cookie)).status, 403);
@@ -133,6 +154,7 @@ test('Pages Worker achievement and recruitment workflows enforce privacy and own
   db.exec(fs.readFileSync(path.join(__dirname, 'migrations', '0002_achievements.sql'), 'utf8'));
   db.exec(fs.readFileSync(path.join(__dirname, 'migrations', '0003_guild_applications.sql'), 'utf8'));
   db.exec(fs.readFileSync(path.join(__dirname, 'migrations', '0004_auth_throttle.sql'), 'utf8'));
+  db.exec(fs.readFileSync(path.join(__dirname, 'migrations', '0005_guild_events.sql'), 'utf8'));
   t.after(() => db.close());
   const env = {
     DB: {
