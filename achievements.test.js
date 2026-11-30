@@ -124,11 +124,13 @@ test('Pages Worker achievement and recruitment workflows enforce privacy and own
   db.exec(fs.readFileSync(path.join(__dirname, 'migrations', '0001_initial.sql'), 'utf8'));
   db.exec(fs.readFileSync(path.join(__dirname, 'migrations', '0002_achievements.sql'), 'utf8'));
   db.exec(fs.readFileSync(path.join(__dirname, 'migrations', '0003_guild_applications.sql'), 'utf8'));
+  db.exec(fs.readFileSync(path.join(__dirname, 'migrations', '0004_auth_throttle.sql'), 'utf8'));
   t.after(() => db.close());
   const env = {
     DB: {
       prepare(sql) {
         return {
+          async first() { return db.prepare(sql).get() || null; },
           bind(...args) {
             return {
               async first() { return db.prepare(sql).get(...args) || null; },
@@ -170,4 +172,13 @@ test('Pages Worker achievement and recruitment workflows enforce privacy and own
   db.prepare('UPDATE guilds SET website = ? WHERE id = ?').run('javascript:alert(1)', guildPath.split('/').pop());
   const publicGuild = await (await request(guildPath)).text();
   assert.doesNotMatch(publicGuild, /href="javascript:/i);
+  const credentials = new URLSearchParams({ username: 'no-such-user', password: 'a secure password' });
+  for (let i = 0; i < 20; i++) {
+    const r = await request('/login', { method: 'POST', headers: { 'CF-Connecting-IP': '192.0.2.42', 'content-type': 'application/x-www-form-urlencoded' }, body: credentials });
+    assert.equal(r.status, 400);
+  }
+  const blocked = await request('/login', { method: 'POST', headers: { 'CF-Connecting-IP': '192.0.2.42', 'content-type': 'application/x-www-form-urlencoded' }, body: credentials });
+  assert.equal(blocked.status, 429);
+  const otherIp = await request('/login', { method: 'POST', headers: { 'CF-Connecting-IP': '192.0.2.43', 'content-type': 'application/x-www-form-urlencoded' }, body: credentials });
+  assert.equal(otherIp.status, 400);
 });

@@ -21,7 +21,11 @@ recovery or email verification. For a public deployment, use HTTPS, set
 `SECURE_COOKIES=1`, configure `PUBLIC_ORIGIN` to the exact HTTPS origin,
 back up the database, and provide appropriate operational security, abuse
 prevention, privacy and account-recovery procedures. The built-in in-memory
-login rate limiter is not a distributed production abuse control.
+login rate limiter in the local server is not a distributed production abuse
+control. The Pages Worker uses a D1-backed per-IP fixed-window limit on login
+and registration; it does not prevent distributed attacks, and accounts do not
+yet have recovery, verification, or multifactor authentication. Hashed
+time-window/IP buckets are stored temporarily for throttling.
 
 ## Data and scope
 

@@ -14,6 +14,7 @@ const esc = value => String(value ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;
 const stamp = value => esc(String(value || '').replace('T', ' ').slice(0, 16));
 const pageTitle = (kicker, title, description) => `<div class="page-heading"><span class="eyebrow">${esc(kicker)}</span><h1>${esc(title)}</h1><p>${esc(description)}</p></div>`;
 const notice = text => `<p class="notice">${esc(text)}</p>`;
+class InputError extends Error {}
 
 function field(name, label, value = '', options = {}) {
   return `<label>${esc(label)}${options.textarea
@@ -59,17 +60,17 @@ async function verifyPassword(password, stored) {
 
 async function bodyParams(request) {
   const text = await request.text();
-  if (text.length > 65536) throw new Error('Request too large.');
+  if (text.length > 65536) throw new InputError('Request too large.');
   return new URLSearchParams(text);
 }
 function required(params, name, max = 120) {
   const value = (params.get(name) || '').trim();
-  if (!value || value.length > max) throw new Error(`Please provide ${name.replaceAll('_', ' ')}.`);
+  if (!value || value.length > max) throw new InputError(`Please provide ${name.replaceAll('_', ' ')}.`);
   return value;
 }
 function optional(params, name, max = 120) {
   const value = (params.get(name) || '').trim();
-  if (value.length > max) throw new Error(`${name.replaceAll('_', ' ')} is too long.`);
+  if (value.length > max) throw new InputError(`${name.replaceAll('_', ' ')} is too long.`);
   return value;
 }
 function safeHttpUrl(value) {
@@ -84,20 +85,20 @@ function optionalUrl(params, name) {
   const value = optional(params, name, 2048);
   if (!value) return '';
   const url = safeHttpUrl(value);
-  if (!url) throw new Error(`${name} must be a complete HTTP or HTTPS URL.`);
+  if (!url) throw new InputError(`${name} must be a complete HTTP or HTTPS URL.`);
   return url;
 }
 function integer(params, name, max) {
   const raw = (params.get(name) || '').trim();
   if (!raw) return 0;
-  if (!/^\d+$/.test(raw)) throw new Error(`${name.replaceAll('_', ' ')} must be a whole number.`);
+  if (!/^\d+$/.test(raw)) throw new InputError(`${name.replaceAll('_', ' ')} must be a whole number.`);
   const value = Number(raw);
-  if (value > max) throw new Error(`${name.replaceAll('_', ' ')} is too large.`);
+  if (value > max) throw new InputError(`${name.replaceAll('_', ' ')} is too large.`);
   return value;
 }
 function choice(params, name, values) {
   const value = required(params, name);
-  if (!values.includes(value)) throw new Error(`Invalid ${name}.`);
+  if (!values.includes(value)) throw new InputError(`Invalid ${name}.`);
   return value;
 }
 
@@ -124,7 +125,7 @@ function response(title, body, session) {
   });
 }
 function errorResponse(status, message, session) {
-  return new Response(layout('Notice', `${notice(message)}<p><a href="/">Return home</a></p>`, session), { status, headers: { 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-store' } });
+  return new Response(layout('Notice', `${notice(message)}<p><a href="/">Return home</a></p>`, session), { status, headers: { 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-store', 'X-Content-Type-Options': 'nosniff', 'X-Frame-Options': 'DENY', 'Referrer-Policy': 'same-origin', 'Content-Security-Policy': "default-src 'self'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'" } });
 }
 
 async function characterForm(env, c, session, action) {
@@ -212,13 +213,16 @@ export default {
   async fetch(request, env) {
     const url = new URL(request.url);
     const path = url.pathname;
-    let session = await sessionFor(request, env);
+    let session = null;
     const method = request.method;
 
-    if (path === '/health') return new Response(JSON.stringify({ status: 'ok', database: 'ready' }), { headers: { 'Content-Type': 'application/json' } });
-    if (path === '/style.css' || path.startsWith('/assets/eso/') || path === '/favicon.ico') return env.ASSETS.fetch(request);
-
     try {
+      if (path === '/health') {
+        await env.DB.prepare('SELECT 1').first();
+        return new Response(JSON.stringify({ status: 'ok', database: 'ready' }), { headers: { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' } });
+      }
+      if (path === '/style.css' || path.startsWith('/assets/eso/') || path === '/favicon.ico') return env.ASSETS.fetch(request);
+      session = await sessionFor(request, env);
       if (method === 'GET' && path === '/') {
         return response('Tamriel Community', `<section class="hero dual-hero"><div class="hero-inner"><span class="eyebrow">THE COMMUNITY OF TAMRIEL</span><h1>Find your people.<br><em>Forge your legend.</em></h1><p>Discover guilds, inspect characters and share the builds that carry you through the realms of ESO.</p><div class="actions"><a class="button" href="/guilds">Find a guild <span>→</span></a><a class="button secondary" href="/characters">Explore the armory</a></div><div class="hero-note">✦ &nbsp; Guild discovery &nbsp; · &nbsp; Character builds &nbsp; · &nbsp; Player communities</div></div><div class="crest" aria-hidden="true"><div>✧</div><span>TAMRIEL<br>COMMUNITY</span></div></section><section class="discovery-duo"><article class="discovery-card armory-card"><span class="eyebrow">TAMRIEL ARMORY</span><h2>Every legend has a loadout.</h2><p>Search public characters and inspect gear and build details.</p><a class="button" href="/characters">Explore characters <span>→</span></a></article><article class="discovery-card guild-card"><span class="eyebrow">TAMRIEL GUILDS</span><h2>Find the people worth playing with.</h2><p>Explore guilds by platform, region, alliance, focus and recruitment.</p><a class="button" href="/guilds">Find a guild <span>→</span></a></article></section><section class="intro"><span class="eyebrow">BUILT FOR THE ESO COMMUNITY</span><h2>Choose your path.</h2><div class="feature-grid"><article><span>01 / ARMORY</span><h3>Show your character</h3><p>Public profiles, gear and bar-aware build details.</p></article><article><span>02 / GUILDS</span><h3>Discover your community</h3><p>Find guilds with the focus and playstyle that fit you.</p></article><article><span>03 / TOGETHER</span><h3>Build your story</h3><p>Community discovery for the adventures ahead.</p></article></div></section>`, session);
       }
@@ -341,13 +345,22 @@ export default {
         if (!request.headers.get('Content-Type')?.startsWith('application/x-www-form-urlencoded')) return errorResponse(415, 'Unsupported request.', session);
         const params = await bodyParams(request);
 
+        if (path === '/register' || path === '/login') {
+          const window = Math.floor(Date.now() / 900000);
+          const ip = request.headers.get('CF-Connecting-IP') || 'unknown';
+          const bucket = await sha256(`${window}:${ip}`);
+          await env.DB.prepare('DELETE FROM auth_attempts WHERE window < ?').bind(window - 1).run();
+          const attempt = await env.DB.prepare(`INSERT INTO auth_attempts (bucket, window, attempts) VALUES (?, ?, 1)
+            ON CONFLICT(bucket) DO UPDATE SET attempts = attempts + 1 WHERE attempts < 20`).bind(bucket, window).run();
+          if (!attempt.meta.changes) return errorResponse(429, 'Too many sign-in or registration attempts. Try again later.', session);
+        }
         if (path === '/register') {
           const username = required(params, 'username', 40);
           const password = required(params, 'password', 128);
-          if (password.length < 12) throw new Error('Password must be at least 12 characters.');
-          if (!/^[a-zA-Z0-9_.-]+$/.test(username)) throw new Error('Invalid username.');
+          if (password.length < 12) throw new InputError('Password must be at least 12 characters.');
+          if (!/^[a-zA-Z0-9_.-]+$/.test(username)) throw new InputError('Invalid username.');
           const existing = await env.DB.prepare('SELECT id FROM users WHERE username = ?').bind(username).first();
-          if (existing) throw new Error('Username is unavailable.');
+          if (existing) throw new InputError('Username is unavailable.');
           const id = crypto.randomUUID();
           await env.DB.prepare('INSERT INTO users (id, username, password_hash) VALUES (?, ?, ?)').bind(id, username, await hashPassword(password)).run();
           const token = randomHex(32);
@@ -360,7 +373,8 @@ export default {
           const username = required(params, 'username', 40);
           const password = required(params, 'password', 128);
           const user = await env.DB.prepare('SELECT * FROM users WHERE username = ?').bind(username).first();
-          if (!user || !(await verifyPassword(password, user.password_hash))) throw new Error('Invalid username or password.');
+          const validPassword = await verifyPassword(password, user ? user.password_hash : '00000000000000000000000000000000:AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=');
+          if (!user || !validPassword) throw new InputError('Invalid username or password.');
           const token = randomHex(32);
           const tokenHash = await sha256(token);
           const csrfToken = randomHex(32);
@@ -496,13 +510,13 @@ export default {
             return redirect(target);
           }
           const twoHanded = params.get('two_handed') === '1';
-          if (twoHanded && !['Front main hand', 'Back main hand'].includes(slot)) throw new Error('Only a main-hand weapon can be two-handed.');
+          if (twoHanded && !['Front main hand', 'Back main hand'].includes(slot)) throw new InputError('Only a main-hand weapon can be two-handed.');
           const items = buildId
             ? await env.DB.prepare('SELECT * FROM equipment WHERE character_id = ? AND build_id = ?').bind(c.id, buildId).all()
             : await env.DB.prepare('SELECT * FROM equipment WHERE character_id = ? AND build_id IS NULL').bind(c.id).all();
           const bar = slot.split(' ')[0];
-          if (twoHanded && items.results.some(i => i.slot === `${bar} off hand`)) throw new Error('Remove the off-hand item before equipping a two-handed weapon.');
-          if (slot.endsWith('off hand') && items.results.some(i => i.slot === `${bar} main hand` && i.two_handed)) throw new Error('Remove the two-handed weapon before equipping an off-hand item.');
+          if (twoHanded && items.results.some(i => i.slot === `${bar} off hand`)) throw new InputError('Remove the off-hand item before equipping a two-handed weapon.');
+          if (slot.endsWith('off hand') && items.results.some(i => i.slot === `${bar} main hand` && i.two_handed)) throw new InputError('Remove the two-handed weapon before equipping an off-hand item.');
           const insert = env.DB.prepare(`INSERT INTO equipment (id, character_id, build_id, slot, name, set_name, item_type, quality, trait, enchantment, details, two_handed)
             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`).bind(crypto.randomUUID(), c.id, buildId, slot, required(params, 'name'),
             optional(params, 'set_name'), optional(params, 'item_type'), optional(params, 'quality'), optional(params, 'trait'),
@@ -532,7 +546,9 @@ export default {
       }
       return errorResponse(404, 'Page not found.', session);
     } catch (error) {
-      return errorResponse(error instanceof Error ? 400 : 500, error instanceof Error ? error.message : 'Unexpected error.', session);
+      if (error instanceof InputError) return errorResponse(400, error.message, session);
+      console.error(error);
+      return errorResponse(500, 'An unexpected error occurred.', session);
     }
   }
 };
