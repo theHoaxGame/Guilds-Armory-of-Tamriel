@@ -75,13 +75,38 @@ delete listings; notifications and role-specific limits are not included.
 Signed-in users can send private website messages by website username, reply,
 mark messages read, delete received messages and block senders. The navigation
 count is unread messages and updates on page loads. Messages are stored on the
-server, not end-to-end encrypted; there is no sent-message view or reporting
-workflow. A fixed per-account hourly send-attempt limit is not comprehensive
+server, not end-to-end encrypted; there is no sent-message view. Recipients can
+report a message, sharing a snapshot and reason with designated moderators.
+Reports persist if a message is deleted, but are removed if the sender or
+recipient deletes their account. Review is not guaranteed or immediate. A
+fixed per-account hourly send-attempt limit is not comprehensive
 spam protection. Deleting an account removes messages sent and received,
 including copies in recipients' inboxes.
 A proposed PC/Mac add-on would
 export on demand (potentially by QR code or copy/paste) and require user review
 before publication; feasibility and rights have not been established.
+
+### Message-report operations
+
+The private `/moderation` queue is available only to explicitly designated
+moderators. No moderator is granted automatically; until one is appointed,
+report forms warn that reports cannot be reviewed. Moderators can mark reports
+reviewed or dismissed, but these actions do not enforce restrictions, and
+moderators cannot review reports involving themselves. Reports of public
+content, enforcement tools, and a staffed review process remain incomplete.
+Reports can contain private text: restrict database access and moderator roles
+to trusted operators, and establish retention and incident procedures.
+
+After independently verifying an account's identity, a database operator can
+grant the role using D1 (replace the example with the verified website username):
+
+```powershell
+wrangler.cmd d1 execute tamriel-community-beta --remote --command "INSERT OR IGNORE INTO moderators (user_id) SELECT id FROM users WHERE username = 'VERIFIED_USERNAME'"
+```
+
+Revoke access using `DELETE FROM moderators WHERE user_id = (SELECT id FROM users WHERE username = 'VERIFIED_USERNAME')`.
+Role changes take effect on the next request. Never select a moderator merely
+because a user claims an identity.
 
 The equipment model stores ten shared armor/jewelry slots and two weapon slots
 per bar. It counts only the active bar and treats a user-marked two-handed

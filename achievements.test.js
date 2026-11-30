@@ -233,6 +233,54 @@ async function exerciseMessages(request) {
   assert.match((await get('/', recipient.cookie)).text, /0 unread messages/);
 }
 
+async function exerciseReporting(request, db) {
+  async function get(url, cookie = '') {
+    const r = await request(url, { headers: { cookie } });
+    return { status: r.status, text: await r.text() };
+  }
+  async function post(url, data, cookie = '') {
+    const r = await request(url, { method: 'POST', headers: { cookie, 'content-type': 'application/x-www-form-urlencoded' }, body: new URLSearchParams(data), redirect: 'manual' });
+    return { status: r.status, text: await r.text(), cookie: r.headers.get('set-cookie')?.split(';')[0] };
+  }
+  async function register(username) {
+    const user = await post('/register', { username, password: 'a secure password' });
+    assert.equal(user.status, 303);
+    user.csrf = (await get('/dashboard', user.cookie)).text.match(/name="csrf" value="([^"]+)"/)[1];
+    return user;
+  }
+  const sender = await register('report_sender'), recipient = await register('report_recipient'), moderator = await register('report_moderator');
+  assert.equal((await post('/messages/send', { csrf: sender.csrf, recipient: 'report_recipient', body: '<bad message>' }, sender.cookie)).status, 303);
+  const inbox = (await get('/messages', recipient.cookie)).text;
+  assert.match(inbox, /No moderators are currently assigned/);
+  const message = inbox.match(/action="(\/messages\/[a-f0-9-]+)\/report"/)[1];
+  assert.equal((await get('/moderation', sender.cookie)).status, 404);
+  assert.equal((await post(`${message}/report`, { csrf: sender.csrf, reason: 'not mine' }, sender.cookie)).status, 404);
+  assert.equal((await post(`${message}/report`, { csrf: 'invalid', reason: 'reason' }, recipient.cookie)).status, 403);
+  const submitted = await post(`${message}/report`, { csrf: recipient.csrf, reason: '<abuse>' }, recipient.cookie);
+  assert.equal(submitted.status, 200);
+  assert.match(submitted.text, /Report submitted/);
+  assert.equal((await post(`${message}/report`, { csrf: recipient.csrf, reason: 'again' }, recipient.cookie)).status, 404);
+  assert.equal((await post(`${message}/delete`, { csrf: recipient.csrf }, recipient.cookie)).status, 303);
+  db.prepare('INSERT INTO moderators SELECT id FROM users WHERE username=?').run('report_moderator');
+  const queue = await get('/moderation', moderator.cookie);
+  assert.equal(queue.status, 200);
+  assert.match(queue.text, /&lt;bad message&gt;/);
+  assert.match(queue.text, /&lt;abuse&gt;/);
+  const action = queue.text.match(/action="(\/moderation\/[a-f0-9-]+)"/)[1];
+  assert.equal((await post(action, { csrf: recipient.csrf, status: 'Reviewed' }, recipient.cookie)).status, 404);
+  assert.equal((await post(action, { csrf: 'bad', status: 'Reviewed' }, moderator.cookie)).status, 403);
+  db.prepare('INSERT INTO moderators SELECT id FROM users WHERE username=?').run('report_sender');
+  assert.doesNotMatch((await get('/moderation', sender.cookie)).text, /&lt;bad message&gt;/);
+  assert.equal((await post(action, { csrf: sender.csrf, status: 'Reviewed' }, sender.cookie)).status, 404);
+  assert.equal((await post(action, { csrf: moderator.csrf, status: 'Reviewed' }, moderator.cookie)).status, 303);
+  assert.doesNotMatch((await get('/moderation', moderator.cookie)).text, /&lt;bad message&gt;/);
+  assert.equal(db.prepare('SELECT status FROM message_reports').get().status, 'Reviewed');
+  assert.equal((await post('/account/delete', { csrf: sender.csrf, confirmation: 'DELETE' }, sender.cookie)).status, 303);
+  assert.equal(db.prepare('SELECT count(*) AS n FROM message_reports').get().n, 0);
+  db.prepare('DELETE FROM moderators').run();
+  assert.equal((await get('/moderation', moderator.cookie)).status, 404);
+}
+
 test('local achievement and recruitment workflows enforce privacy and ownership', async t => {
   const db = openDatabase(':memory:');
   const server = http.createServer(createApp(db));
@@ -243,6 +291,7 @@ test('local achievement and recruitment workflows enforce privacy and ownership'
   await exerciseAchievements(request, 'NA');
   await exerciseRecruitment(request);
   await exerciseMessages(request);
+  await exerciseReporting(request, db);
 });
 
 test('Pages Worker achievement and recruitment workflows enforce privacy and ownership', async t => {
@@ -254,6 +303,7 @@ test('Pages Worker achievement and recruitment workflows enforce privacy and own
   db.exec(fs.readFileSync(path.join(__dirname, 'migrations', '0005_guild_events.sql'), 'utf8'));
   db.exec(fs.readFileSync(path.join(__dirname, 'migrations', '0006_group_finder.sql'), 'utf8'));
   db.exec(fs.readFileSync(path.join(__dirname, 'migrations', '0007_private_messages.sql'), 'utf8'));
+  db.exec(fs.readFileSync(path.join(__dirname, 'migrations', '0008_message_reports.sql'), 'utf8'));
   t.after(() => db.close());
   const env = {
     DB: {
@@ -287,6 +337,7 @@ test('Pages Worker achievement and recruitment workflows enforce privacy and own
   await exerciseAchievements(request, 'North America');
   await exerciseRecruitment(request);
   await exerciseMessages(request);
+  await exerciseReporting(request, db);
 
   const registration = await request('/register', { method: 'POST', headers: { 'content-type': 'application/x-www-form-urlencoded' }, body: new URLSearchParams({ username: 'guildowner', password: 'a secure password' }) });
   const cookie = registration.headers.get('set-cookie').split(';')[0];

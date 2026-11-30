@@ -26,20 +26,25 @@ function select(name, label, values, value = '', blank = false) {
   return `<label>${esc(label)}<select name="${name}">${blank ? '<option value="">All</option>' : ''}${values.map(v => `<option value="${esc(v)}" ${v === value ? 'selected' : ''}>${esc(v)}</option>`).join('')}</select></label>`;
 }
 function csrf(session) { return `<input type="hidden" name="csrf" value="${esc(session.csrf)}">`; }
-function inboxView(messages, blocks, session, page, hasMore) {
+function inboxView(messages, blocks, session, page, hasMore, moderatorsAvailable) {
   const cards = messages.map(m => `<article class="panel"><h3>From ${esc(m.username)}${m.read_at ? '' : ' · Unread'}</h3><p class="muted">${esc(m.sent_at)} UTC</p><p>${esc(m.body).replaceAll('\n', '<br>')}</p><div class="actions">
     ${m.read_at ? '' : `<form method="post" action="/messages/${m.id}/read">${csrf(session)}<button class="button secondary">Mark read</button></form>`}
     <form method="post" action="/messages/${m.id}/delete">${csrf(session)}<button class="button secondary">Delete</button></form>
     <form method="post" action="/messages/${m.id}/block">${csrf(session)}<button class="button secondary">Block sender</button></form></div>
-    <details><summary>Reply</summary><form method="post" action="/messages/send" class="form-grid">${csrf(session)}<input type="hidden" name="recipient" value="${esc(m.username)}">${field('body', 'Reply', '', { textarea: true, required: true, max: 2000 })}<button class="button">Send reply</button></form></details></article>`).join('');
+    <details><summary>Reply</summary><form method="post" action="/messages/send" class="form-grid">${csrf(session)}<input type="hidden" name="recipient" value="${esc(m.username)}">${field('body', 'Reply', '', { textarea: true, required: true, max: 2000 })}<button class="button">Send reply</button></form></details>
+    <details><summary>Report message</summary><form method="post" action="/messages/${m.id}/report" class="form-grid">${csrf(session)}<p>Reporting shares this message and your reason with designated moderators. A report remains after you delete the message, but is deleted if either account is deleted. Review is not guaranteed or immediate.${moderatorsAvailable ? '' : ' No moderators are currently assigned; reports cannot be reviewed until one is appointed.'}</p>${field('reason', 'Reason for report', '', { textarea: true, required: true, max: 1000 })}<button class="button secondary">Submit report</button></form></details></article>`).join('');
   const blocked = blocks.map(b => `<form method="post" action="/messages/unblock">${csrf(session)}<input type="hidden" name="user_id" value="${b.id}"><span>${esc(b.username)}</span> <button class="button secondary">Unblock</button></form>`).join('');
-  return `${pageTitle('PRIVATE MESSAGES', 'Your inbox.', 'Received messages are visible only to your account on this site; they are not end-to-end encrypted.')}<form method="post" action="/messages/send" class="panel form-grid">${csrf(session)}${field('recipient', 'Recipient website username', '', { required: true, max: 40 })}${field('body', 'Message', '', { textarea: true, required: true, max: 2000 })}<button class="button">Send message</button><p class="muted">Up to 20 send attempts per hour. There is no sent-message view. Mark messages read to clear the notification count.</p></form><h2>Received</h2>${cards || notice('No messages on this page.')}<div class="actions">${page > 0 ? `<a href="/messages?page=${page - 1}">Newer messages</a>` : ''}${hasMore ? `<a href="/messages?page=${page + 1}">Older messages</a>` : ''}</div><h2>Blocked users</h2><div class="panel">${blocked || '<p>None.</p>'}</div>`;
+  return `${pageTitle('PRIVATE MESSAGES', 'Your inbox.', 'Your inbox is private to your account. Reported messages are shared with moderators; messages are not end-to-end encrypted.')}<form method="post" action="/messages/send" class="panel form-grid">${csrf(session)}${field('recipient', 'Recipient website username', '', { required: true, max: 40 })}${field('body', 'Message', '', { textarea: true, required: true, max: 2000 })}<button class="button">Send message</button><p class="muted">Up to 20 send attempts per hour. There is no sent-message view. Mark messages read to clear the notification count.</p></form><h2>Received</h2>${cards || notice('No messages on this page.')}<div class="actions">${page > 0 ? `<a href="/messages?page=${page - 1}">Newer messages</a>` : ''}${hasMore ? `<a href="/messages?page=${page + 1}">Older messages</a>` : ''}</div><h2>Blocked users</h2><div class="panel">${blocked || '<p>None.</p>'}</div>`;
+}
+function moderationView(reports, session) {
+  const cards = reports.map(r => `<article class="panel"><h2>Message from ${esc(r.sender)} to ${esc(r.reporter)}</h2><p class="muted">Reported ${esc(r.created)}</p><h3>Reported message</h3><p class="preserve">${esc(r.message_body)}</p><h3>Reason</h3><p class="preserve">${esc(r.reason)}</p><form method="post" action="/moderation/${r.id}" class="actions">${csrf(session)}<button class="button" name="status" value="Reviewed">Mark reviewed</button><button class="button secondary" name="status" value="Dismissed">Dismiss</button></form></article>`).join('');
+  return `${pageTitle('MODERATION', 'Message reports.', 'Only reported message snapshots appear here. Reviewing a report does not automatically remove content or restrict accounts.')}<div class="profile-list">${cards || notice('No pending reports.')}</div>`;
 }
 
 function layout(title, body, session) {
   return `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><meta name="theme-color" content="#101413"><title>${esc(title)} · Tamriel Community</title><link rel="stylesheet" href="/style.css"></head><body>
   <header class="topbar"><a class="brand" href="/">✦ <span>TAMRIEL <b>COMMUNITY</b></span></a><nav aria-label="Main navigation"><a href="/characters">Armory</a><a href="/guilds">Guilds</a><a href="/events">Events</a><a href="/groups">Groups</a>${session ? `<a href="/messages">Messages <span aria-label="${session.unread} unread messages">(${session.unread})</span></a><a href="/applications">Applications</a><a href="/recruitment">Recruitment</a><a href="/dashboard">My account</a>` : '<a href="/login">Sign in</a><a class="nav-button" href="/register">Join</a>'}</nav></header>
-  <main>${body}</main><footer><span>✦ TAMRIEL COMMUNITY</span><p>An independent community project. Not affiliated with or endorsed by ZeniMax Online Studios or Bethesda. Profiles and guild listings are user-submitted.</p><p><a href="/guidelines">Community guidelines</a> · <a href="/art-credits">Art credits</a>${session ? ' · <a href="/account">Account settings</a> · <a href="/account/delete">Delete account</a>' : ''}</p></footer></body></html>`;
+  <main>${body}</main><footer><span>✦ TAMRIEL COMMUNITY</span><p>An independent community project. Not affiliated with or endorsed by ZeniMax Online Studios or Bethesda. Profiles and guild listings are user-submitted.</p><p><a href="/guidelines">Community guidelines</a> · <a href="/art-credits">Art credits</a>${session ? ' · <a href="/account">Account settings</a> · <a href="/account/delete">Delete account</a>' : ''}${session?.is_moderator ? ' · <a href="/moderation">Moderation</a>' : ''}</p></footer></body></html>`;
 }
 
 async function sha256(value) {
@@ -127,7 +132,8 @@ async function sessionFor(request, env) {
   if (!/^[a-f0-9]{64}$/.test(token)) return null;
   const tokenHash = await sha256(token);
   return env.DB.prepare(`SELECT users.id, users.username, users.discord, sessions.csrf,
-    (SELECT COUNT(*) FROM private_messages WHERE recipient_id = users.id AND read_at IS NULL) AS unread
+    (SELECT COUNT(*) FROM private_messages WHERE recipient_id = users.id AND read_at IS NULL) AS unread,
+    EXISTS(SELECT 1 FROM moderators WHERE user_id = users.id) AS is_moderator
     FROM sessions JOIN users ON users.id = sessions.user_id
     WHERE sessions.token_hash = ? AND sessions.expires > ?`).bind(tokenHash, Date.now()).first();
 }
@@ -248,6 +254,13 @@ export default {
         const register = path === '/register';
         return response(register ? 'Join Tamriel Community' : 'Sign in', `${pageTitle(register ? 'YOUR ACCOUNT' : 'WELCOME BACK', register ? 'Begin your story.' : 'Sign in.', register ? 'Create a community account.' : 'Manage your characters and guild listings.')}<form method="post" class="panel auth-form" action="${path}">${field('username', 'Username', '', { required: true, max: 40 })}${field('password', 'Password', '', { type: 'password', required: true, max: 128 })}${register ? '<p class="muted">Use at least 12 characters. Do not reuse an ESO password.</p>' : ''}<button class="button">${register ? 'Create account' : 'Sign in'}</button></form>`, session);
       }
+      if (method === 'GET' && path === '/moderation') {
+        if (!session?.is_moderator) return errorResponse(404, 'Page not found.', session);
+        const reports = (await env.DB.prepare(`SELECT r.*, sender.username AS sender, reporter.username AS reporter FROM message_reports r
+          JOIN users sender ON sender.id=r.sender_id JOIN users reporter ON reporter.id=r.reporter_id
+          WHERE r.status='Pending' AND r.sender_id!=? AND r.reporter_id!=? ORDER BY r.created, r.id LIMIT 100`).bind(session.id, session.id).all()).results;
+        return response('Moderation', moderationView(reports, session), session);
+      }
       if (method === 'GET' && path === '/messages') {
         if (!session) return errorResponse(401, 'Please sign in first.', session);
         const pageValue = url.searchParams.get('page') || '0';
@@ -255,7 +268,8 @@ export default {
         const page = Number(pageValue);
         const messages = (await env.DB.prepare('SELECT m.*, u.username FROM private_messages m JOIN users u ON u.id=m.sender_id WHERE m.recipient_id=? ORDER BY m.sent_at DESC, m.id DESC LIMIT 101 OFFSET ?').bind(session.id, page * 100).all()).results;
         const blocks = (await env.DB.prepare('SELECT u.id, u.username FROM message_blocks b JOIN users u ON u.id=b.blocked_id WHERE b.blocker_id=? ORDER BY u.username').bind(session.id).all()).results;
-        return response('Messages', inboxView(messages.slice(0, 100), blocks, session, page, messages.length > 100), session);
+        const moderatorsAvailable = (await env.DB.prepare('SELECT EXISTS(SELECT 1 FROM moderators) AS available').first()).available;
+        return response('Messages', inboxView(messages.slice(0, 100), blocks, session, page, messages.length > 100, moderatorsAvailable), session);
       }
       if (method === 'GET' && path === '/dashboard' && session) {
         const characters = await env.DB.prepare('SELECT * FROM characters WHERE owner_id = ? ORDER BY name').bind(session.id).all();
@@ -274,7 +288,7 @@ export default {
         return response('My applications', `${pageTitle('TAMRIEL GUILDS', 'My applications.', 'Apply to a public guild and check your application status.')}<div class="details-grid">${cards || notice('No applications yet.')}</div><h2>Apply to a guild</h2>${form}`, session);
       }
       if (method === 'GET' && path === '/account/delete' && session) {
-        return response('Delete account', `${pageTitle('ACCOUNT', 'Delete your account?', 'This cannot be undone.')}<div class="panel"><p>This permanently deletes your account, sessions, characters, builds, equipment, achievements, guild listings, groups, events, registrations and applications. Applications and registrations submitted to your guilds, groups and events will also be deleted. Messages you sent or received will be deleted, including from other users' inboxes.</p><form method="post" action="/account/delete" class="form-grid">${csrf(session)}${field('confirmation', 'Type DELETE to confirm', '', { required: true })}<div class="actions"><button class="button">Permanently delete account</button><a class="button secondary" href="/dashboard">Cancel</a></div></form></div>`, session);
+        return response('Delete account', `${pageTitle('ACCOUNT', 'Delete your account?', 'This cannot be undone.')}<div class="panel"><p>This permanently deletes your account, sessions, characters, builds, equipment, achievements, guild listings, groups, events, registrations and applications. Applications and registrations submitted to your guilds, groups and events will also be deleted. Messages you sent or received will be deleted, including from other users' inboxes; message reports involving your account will also be deleted.</p><form method="post" action="/account/delete" class="form-grid">${csrf(session)}${field('confirmation', 'Type DELETE to confirm', '', { required: true })}<div class="actions"><button class="button">Permanently delete account</button><a class="button secondary" href="/dashboard">Cancel</a></div></form></div>`, session);
       }
       if (method === 'GET' && path === '/account' && session) return response('Account settings', `${pageTitle('ACCOUNT', 'Account settings.', 'Choose what you share on your character profiles.')}<form class="panel form-grid" method="post" action="/account">${csrf(session)}${field('discord', 'Public Discord name (optional)', session.discord)}<p class="muted full">Displayed on all your public character profiles. Leave blank to hide it. Private profiles remain private.</p><button class="button">Save settings</button></form>`, session);
       if (method === 'GET' && path === '/recruitment' && session) {
@@ -501,6 +515,28 @@ export default {
         }
         if (!session) return errorResponse(401, 'Please sign in first.', session);
         if (params.get('csrf') !== session.csrf) return errorResponse(403, 'Invalid request token.', session);
+        const moderationAction = path.match(/^\/moderation\/([a-f0-9-]+)$/);
+        if (moderationAction) {
+          if (!session.is_moderator) return errorResponse(404, 'Page not found.', session);
+          const status = choice(params, 'status', ['Reviewed', 'Dismissed']);
+          const result = await env.DB.prepare(`UPDATE message_reports SET status=?, reviewer_id=?, reviewed=?
+            WHERE id=? AND status='Pending' AND sender_id!=? AND reporter_id!=?`).bind(status, session.id, new Date().toISOString(), moderationAction[1], session.id, session.id).run();
+          if (!result.meta.changes) return errorResponse(404, 'Pending report not found.', session);
+          return redirect('/moderation');
+        }
+        const messageReport = path.match(/^\/messages\/([a-f0-9-]+)\/report$/);
+        if (messageReport) {
+          const reason = required(params, 'reason', 1000), window = Math.floor(Date.now() / 3600000);
+          const attempt = await env.DB.prepare(`INSERT INTO report_attempts (user_id, window, attempts) VALUES (?, ?, 1)
+            ON CONFLICT(user_id) DO UPDATE SET window=excluded.window, attempts=CASE WHEN report_attempts.window=excluded.window THEN report_attempts.attempts+1 ELSE 1 END
+            WHERE report_attempts.window!=excluded.window OR report_attempts.attempts<10`).bind(session.id, window).run();
+          if (!attempt.meta.changes) return errorResponse(429, 'Report limit reached. Try again later.', session);
+          const result = await env.DB.prepare(`INSERT INTO message_reports (id, message_id, reporter_id, sender_id, message_body, reason, created)
+            SELECT ?, id, recipient_id, sender_id, body, ?, ? FROM private_messages WHERE id=? AND recipient_id=?
+            ON CONFLICT(message_id) DO NOTHING`).bind(crypto.randomUUID(), reason, new Date().toISOString(), messageReport[1], session.id).run();
+          if (!result.meta.changes) return errorResponse(404, 'Message not found or already reported.', session);
+          return response('Report submitted', `${notice('Report submitted for review.')}<p><a href="/messages">Return to your inbox</a></p>`, session);
+        }
         if (path === '/messages/send') {
           const recipient = required(params, 'recipient', 40), body = required(params, 'body', 2000);
           const window = Math.floor(Date.now() / 3600000);
