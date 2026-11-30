@@ -130,6 +130,11 @@ async function exerciseRecruitment(request) {
   assert.match((await get(event.location, owner.cookie)).text, /applicant · Tank · Registered/);
   assert.equal((await post(`${event.location}/register`, { csrf: outsider.csrf, role: 'Flexible' }, outsider.cookie)).status, 303);
   assert.match((await get('/events/mine', outsider.cookie)).text, /Waitlisted · position 1/);
+  assert.equal((await post(`${event.location}/edit`, { ...eventData, csrf: outsider.csrf, capacity: '2' }, outsider.cookie)).status, 404);
+  assert.equal((await post(`${event.location}/edit`, { ...eventData, capacity: '2' }, owner.cookie)).status, 303);
+  assert.match((await get('/events/mine', outsider.cookie)).text, /Registered/);
+  assert.equal((await post(`${event.location}/edit`, eventData, owner.cookie)).status, 303);
+  assert.match((await get('/events/mine', outsider.cookie)).text, /Waitlisted · position 1/);
   assert.equal((await post(`${event.location}/cancel`, { csrf: applicant.csrf }, applicant.cookie)).status, 303);
   assert.match((await get('/events/mine', outsider.cookie)).text, /Registered/);
   assert.equal((await post(`${event.location}/delete`, { csrf: outsider.csrf, confirm: '1' }, outsider.cookie)).status, 404);

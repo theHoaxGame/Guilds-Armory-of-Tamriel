@@ -468,6 +468,12 @@ function createApp(db, config = {}) {
         const cards = registrations.map(r => `<article class="panel"><h3>${esc(r.name)}</h3><p>${esc(r.guild_name)} · ${stamp(r.starts_at)} · ${esc(r.role)}</p><p>${r.position <= r.capacity ? 'Registered' : `Waitlisted · position ${r.position - r.capacity}`}</p><form method="post" action="/events/${r.id}/cancel">${csrf(session)}<button class="button secondary">Cancel registration</button></form></article>`).join('');
         return send(res, 200, `${pageTitle('TAMRIEL GUILDS', 'My registrations.', 'Your status updates automatically when someone ahead of you cancels; no notifications are sent.')}<div class="details-grid">${cards || notice('No event registrations.')}</div>`, session);
       }
+      const eventEditMatch = p.match(/^\/events\/([a-f0-9-]+)\/edit$/);
+      if (req.method === 'GET' && eventEditMatch && session) {
+        const event = db.prepare(`SELECT e.* FROM guild_events e JOIN guilds g ON g.id=e.guild_id WHERE e.id=? AND g.owner_id=?`).get(eventEditMatch[1], session.id);
+        if (!event) return send(res, 404, notice('Event not found.'), session);
+        return send(res, 200, `${pageTitle('GUILD MANAGEMENT', 'Edit event.', 'Times are UTC; participants are not notified of changes.')}<form class="panel form-grid" method="post" action="/events/${event.id}/edit">${csrf(session)}${field('name', 'Event name', event.name, { required: true })}${field('description', 'Description', event.description, { textarea: true, max: 2000 })}${field('starts_at', 'Start time (UTC)', event.starts_at.slice(0, 16), { type: 'datetime-local', required: true })}${field('capacity', 'Capacity (1–100)', event.capacity, { type: 'number', required: true })}<button class="button">Save event</button></form>`, session);
+      }
       const eventMatch = p.match(/^\/events\/([a-f0-9-]+)$/);
       if (req.method === 'GET' && eventMatch) {
         const e = db.prepare(`SELECT e.*, g.name AS guild_name, g.owner_id, g.is_public FROM guild_events e JOIN guilds g ON g.id=e.guild_id WHERE e.id=?`).get(eventMatch[1]);
@@ -475,7 +481,7 @@ function createApp(db, config = {}) {
         const registrations = db.prepare(`SELECT r.*, u.username FROM event_registrations r JOIN users u ON u.id=r.user_id WHERE r.event_id=? ORDER BY r.sequence`).all(e.id);
         const index = registrations.findIndex(r => r.user_id === session?.id);
         const owner = session && session.id === e.owner_id;
-        const roster = owner ? `<h2>Registrations</h2>${registrations.map((r, i) => `<p>${esc(r.username)} · ${esc(r.role)} · ${i < e.capacity ? 'Registered' : `Waitlist ${i + 1 - e.capacity}`}</p>`).join('') || notice('No registrations yet.')}<form method="post" action="/events/${e.id}/delete">${csrf(session)}<label class="check"><input type="checkbox" name="confirm" value="1" required> Permanently delete this event and its registrations</label><button class="button secondary">Delete event</button></form>` : '';
+        const roster = owner ? `<h2>Registrations</h2>${registrations.map((r, i) => `<p>${esc(r.username)} · ${esc(r.role)} · ${i < e.capacity ? 'Registered' : `Waitlist ${i + 1 - e.capacity}`}</p>`).join('') || notice('No registrations yet.')}<a class="button secondary" href="/events/${e.id}/edit">Edit event</a><form method="post" action="/events/${e.id}/delete">${csrf(session)}<label class="check"><input type="checkbox" name="confirm" value="1" required> Permanently delete this event and its registrations</label><button class="button secondary">Delete event</button></form>` : '';
         const signup = session && e.is_public && e.starts_at > new Date().toISOString() ? `<form method="post" action="/events/${e.id}/register" class="panel form-grid">${csrf(session)}${select('role', 'Role', eventRoles, index >= 0 ? registrations[index].role : 'Flexible')}<button class="button">${index >= 0 ? 'Update role' : 'Register'}</button></form>` : '';
         return send(res, 200, `${pageTitle('GUILD EVENT', e.name, `${e.guild_name} · ${stamp(e.starts_at)}`)}<div class="panel"><p class="preserve">${esc(e.description)}</p><p>Capacity: ${e.capacity} · Registrations: ${registrations.length}</p>${index >= 0 ? `<p>${index < e.capacity ? 'Registered' : `Waitlisted · position ${index + 1 - e.capacity}`}</p><a href="/events/mine">Manage registration</a>` : ''}</div>${signup}${roster}`, session);
       }
@@ -586,6 +592,15 @@ function createApp(db, config = {}) {
             SELECT ?, id, ?, ?, ?, ?, ? FROM guilds WHERE id=? AND owner_id=?`).run(id, requireText(data, 'name'), optionalText(data, 'description', 2000), eventStart(data), capacity, new Date().toISOString(), guildId, session.id);
           if (!result.changes) return send(res, 404, notice('Guild not found.'), session);
           return redirect(res, `/events/${id}`);
+        }
+        const eventEdit = p.match(/^\/events\/([a-f0-9-]+)\/edit$/);
+        if (eventEdit) {
+          const capacity = optionalInteger(data, 'capacity', 100);
+          if (!capacity) throw new Error('Invalid capacity: enter a number between 1 and 100.');
+          const result = db.prepare(`UPDATE guild_events SET name=?, description=?, starts_at=?, capacity=?
+            WHERE id=? AND guild_id IN (SELECT id FROM guilds WHERE owner_id=?)`).run(requireText(data, 'name'), optionalText(data, 'description', 2000), eventStart(data), capacity, eventEdit[1], session.id);
+          if (!result.changes) return send(res, 404, notice('Event not found.'), session);
+          return redirect(res, `/events/${eventEdit[1]}`);
         }
         const eventAction = p.match(/^\/events\/([a-f0-9-]+)\/(register|cancel|delete)$/);
         if (eventAction) {

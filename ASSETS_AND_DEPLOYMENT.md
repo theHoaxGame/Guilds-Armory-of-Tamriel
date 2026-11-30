@@ -14,10 +14,11 @@ The 2025 ESO Creator Resources package provided directly to the project is
 stored under `public/eso`:
 
 - `ESO_2025KeyArt.jpg`: homepage atmosphere and art-credit preview.
-- `ESO_Community_Group.png`: guild/community atmosphere and art-credit preview.
+- `ESO_Community_Group.png`: separately supplied community artwork; its source
+  and reuse terms have not been independently verified.
 - `StoneTexture_BG.jpg`: subtle dark background texture.
-- `ESO_Primary_Wordmark.png`: approved wordmark asset.
-- `ESO_lockup_darkbg.png`: official lockup for approved attribution contexts.
+- `ESO_Primary_Wordmark.png`: supplied wordmark asset.
+- `ESO_lockup_darkbg.png`: supplied lockup asset.
 
 Rules:
 
@@ -27,6 +28,8 @@ Rules:
 - Keep the official 2025 Brand Guide as the authority for clear-space, contrast,
   lockups and approved use. Re-check it before expanding or commercializing use.
 - Replace 2025 artwork when the team chooses to use a later creator package.
+- The guide has not yet been successfully inspected; do not assume the package
+  grants unrestricted reuse or commercial rights.
 
 ### Original platform assets
 
@@ -79,6 +82,17 @@ game-mechanic data structures instead.
 ESO data integrations require a license, permission or terms review as
 applicable. No official public character API or automatic synchronization
 should be claimed.
+
+On November 29, 2026, the ESO-Hub [terms of use](https://eso-hub.com/terms-of-use)
+explicitly prohibited scraping or harvesting without written permission. It is
+a reference, not an authorized feed. The official community page lists a
+console add-on uploader, but that alone does not establish that an export or
+web integration is feasible or permitted on consoles.
+
+The official forum has an [Update 51 live-patch announcement](https://forums.elderscrollsonline.com/en-gb/discussion/699461/update-51-live-patch-notes-all-platforms).
+The forum returned HTTP 403 to a direct fetch on November 29, 2026; no complete,
+licensed or current item/skill catalog has been verified from it. Subsequent
+patches must also be checked before publishing version-specific calculations.
 
 ## 3. Updateable game-data model
 
