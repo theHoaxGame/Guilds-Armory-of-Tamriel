@@ -1,0 +1,125 @@
+'use strict';
+const { test } = require('node:test');
+const assert = require('node:assert/strict');
+const http = require('node:http');
+const fs = require('node:fs');
+const path = require('node:path');
+const { DatabaseSync } = require('node:sqlite');
+const { openDatabase, createApp } = require('./server');
+
+async function exerciseAchievements(request, region) {
+  async function get(path, cookie = '') {
+    const response = await request(path, { headers: { cookie } });
+    return { status: response.status, text: await response.text() };
+  }
+  async function post(path, data, cookie = '') {
+    const response = await request(path, {
+      method: 'POST', headers: { cookie, 'content-type': 'application/x-www-form-urlencoded' },
+      body: new URLSearchParams(data), redirect: 'manual'
+    });
+    return { status: response.status, location: response.headers.get('location'), cookie: response.headers.get('set-cookie')?.split(';')[0] };
+  }
+  const csrf = text => text.match(/name="csrf" value="([^"]+)"/)[1];
+  const owner = await post('/register', { username: 'owner', password: 'a secure password' });
+  const other = await post('/register', { username: 'other', password: 'another safe password' });
+  assert.equal(owner.status, 303);
+  const token = csrf((await get('/dashboard', owner.cookie)).text);
+  const otherToken = csrf((await get('/dashboard', other.cookie)).text);
+  const character = { csrf: token, name: 'Test character', account_name: '@owner', platform: 'PC/Mac', region, alliance: 'Aldmeri Dominion', class: 'Arcanist', race: 'Khajiit' };
+  const profile = (await post('/characters/new', character, owner.cookie)).location;
+  assert.ok(profile);
+  assert.equal((await post(`${profile}/achievements`, { csrf: token, name: '<My achievement>', scope: 'Account-wide', notes: '<script>not executable</script>' }, owner.cookie)).status, 303);
+  assert.equal((await get(profile)).status, 404);
+  assert.equal((await get(profile, other.cookie)).status, 404);
+  const ownPage = await get(profile, owner.cookie);
+  assert.match(ownPage.text, /&lt;My achievement&gt;/);
+  assert.match(ownPage.text, /&lt;script&gt;not executable&lt;\/script&gt;/);
+  assert.match(ownPage.text, /Manually entered and unverified/);
+  const achievementPath = ownPage.text.match(/action="([^"]+\/achievements\/[a-f0-9-]+)\/edit"/)[1];
+  assert.equal((await post(`${achievementPath}/edit`, { csrf: otherToken, name: 'Stolen', scope: 'Unknown' }, other.cookie)).status, 404);
+  assert.equal((await post(`${achievementPath}/delete`, { csrf: 'wrong' }, owner.cookie)).status, 403);
+  assert.equal((await post(`${achievementPath}/edit`, { csrf: token, name: 'Revised', scope: 'Character-specific' }, owner.cookie)).status, 303);
+  assert.equal((await post(`${profile}/achievements`, { csrf: token, name: 'Bad scope', scope: 'Verified' }, owner.cookie)).status, 400);
+  assert.equal((await post(`${profile}/edit`, { ...character, is_public: '1' }, owner.cookie)).status, 303);
+  const publicPage = await get(profile);
+  assert.equal(publicPage.status, 200);
+  assert.match(publicPage.text, /Revised/);
+  assert.match(publicPage.text, /Character-specific/);
+  assert.doesNotMatch(publicPage.text, /Edit achievement/);
+  assert.equal((await post(`${achievementPath}/delete`, { csrf: otherToken }, other.cookie)).status, 404);
+  assert.equal((await post(`${achievementPath}/delete`, { csrf: token }, owner.cookie)).status, 303);
+  assert.doesNotMatch((await get(profile)).text, /Revised/);
+  assert.equal((await post(`${profile}/edit`, character, owner.cookie)).status, 303);
+  assert.equal((await get(profile)).status, 404);
+  assert.equal((await post(`${profile}/equipment`, { csrf: token, slot: 'Head', name: 'Helm', set_name: 'Alpha' }, owner.cookie)).status, 303);
+  assert.equal((await post(`${profile}/equipment`, { csrf: token, slot: 'Front main hand', name: 'Staff', set_name: 'Alpha', two_handed: '1' }, owner.cookie)).status, 303);
+  assert.equal((await post(`${profile}/equipment`, { csrf: token, slot: 'Back main hand', name: 'Sword', set_name: 'Beta' }, owner.cookie)).status, 303);
+  assert.equal((await post(`${profile}/equipment`, { csrf: token, slot: 'Front off hand', name: 'Shield' }, owner.cookie)).status, 400);
+  assert.equal((await post(`${profile}/equipment`, { csrf: token, slot: 'Head', name: '', set_name: 'Alpha' }, owner.cookie)).status, 400);
+  const gearPage = (await get(profile, owner.cookie)).text;
+  assert.match(gearPage, /Helm/);
+  assert.match(gearPage, /<h3>Front bar<\/h3><p>Alpha <b>3<\/b><\/p>/);
+  assert.match(gearPage, /<h3>Back bar<\/h3><p>Alpha <b>1<\/b><\/p><p>Beta <b>1<\/b><\/p>/);
+  assert.equal((await post(`${profile}/equipment/delete`, { csrf: token, slot: 'Front main hand' }, owner.cookie)).status, 303);
+  assert.equal((await post(`${profile}/equipment`, { csrf: token, slot: 'Front off hand', name: 'Shield' }, owner.cookie)).status, 303);
+}
+
+test('local achievement showcase respects ownership and privacy', async t => {
+  const db = openDatabase(':memory:');
+  const server = http.createServer(createApp(db));
+  await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
+  t.after(() => { server.close(); db.close(); });
+  const origin = `http://127.0.0.1:${server.address().port}`;
+  await exerciseAchievements((path, options) => fetch(origin + path, options), 'NA');
+});
+
+test('Pages Worker achievement showcase respects ownership and privacy', async t => {
+  const db = new DatabaseSync(':memory:');
+  db.exec(fs.readFileSync(path.join(__dirname, 'migrations', '0001_initial.sql'), 'utf8'));
+  db.exec(fs.readFileSync(path.join(__dirname, 'migrations', '0002_achievements.sql'), 'utf8'));
+  t.after(() => db.close());
+  const env = {
+    DB: {
+      prepare(sql) {
+        return {
+          bind(...args) {
+            return {
+              async first() { return db.prepare(sql).get(...args) || null; },
+              async all() { return { results: db.prepare(sql).all(...args) }; },
+              async run() { return db.prepare(sql).run(...args); }
+            };
+          }
+        };
+      },
+      async batch(statements) {
+        db.exec('BEGIN');
+        try {
+          for (const statement of statements) await statement.run();
+          db.exec('COMMIT');
+        } catch (error) {
+          db.exec('ROLLBACK');
+          throw error;
+        }
+      }
+    }
+  };
+  const source = fs.readFileSync(path.join(__dirname, 'dist', '_worker.js'), 'utf8');
+  const worker = (await import(`data:text/javascript;base64,${Buffer.from(source).toString('base64')}`)).default;
+  const request = (url, options) => worker.fetch(new Request(`https://example.test${url}`, options), env);
+  await exerciseAchievements(request, 'North America');
+
+  const registration = await request('/register', { method: 'POST', headers: { 'content-type': 'application/x-www-form-urlencoded' }, body: new URLSearchParams({ username: 'guildowner', password: 'a secure password' }) });
+  const cookie = registration.headers.get('set-cookie').split(';')[0];
+  const dashboard = await (await request('/dashboard', { headers: { cookie } })).text();
+  const csrf = dashboard.match(/name="csrf" value="([^"]+)"/)[1];
+  const guild = { csrf, name: 'Test Guild', platform: 'PC/Mac', region: 'North America', alliance: 'Aldmeri Dominion', activity: 'Active', recruitment: 'Open', language: 'English', is_public: '1' };
+  const postGuild = (url, values) => request(url, { method: 'POST', headers: { cookie, 'content-type': 'application/x-www-form-urlencoded' }, body: new URLSearchParams(values) });
+  assert.equal((await postGuild('/guilds/new', { ...guild, website: 'javascript:alert(1)' })).status, 400);
+  const created = await postGuild('/guilds/new', { ...guild, website: 'https://example.org' });
+  assert.equal(created.status, 303);
+  const guildPath = created.headers.get('location');
+  assert.equal((await postGuild(`${guildPath}/edit`, { ...guild, discord: 'javascript:alert(1)' })).status, 400);
+  db.prepare('UPDATE guilds SET website = ? WHERE id = ?').run('javascript:alert(1)', guildPath.split('/').pop());
+  const publicGuild = await (await request(guildPath)).text();
+  assert.doesNotMatch(publicGuild, /href="javascript:/i);
+});

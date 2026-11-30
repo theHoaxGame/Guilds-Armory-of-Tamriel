@@ -5,12 +5,6 @@ Not affiliated with or endorsed by ZeniMax Online Studios or Bethesda.
 
 ## Run locally
 
-Temporary Cloudflare Quick Tunnel:
-<https://joshua-pushing-government-men.trycloudflare.com/>
-
-This Quick Tunnel has no uptime guarantee, is temporary, changes if recreated,
-and may stop when the local server or Cloudflare connector is stopped.
-
 Persistent Cloudflare Pages beta:
 <https://tamriel-community.pages.dev/>
 
@@ -51,11 +45,16 @@ included. Manual entry remains available for all platforms.
 combat-log service; no integration is included. Most achievements are
 [account-wide](https://help.elderscrollsonline.com/app/answers/detail/a_id/55358/~/how-do-account-wide-achievements-work),
 with character-specific exceptions, and user submissions are not proof.
-No reference-site content or game art is included.
+Character owners can manually add, edit and remove achievement showcase entries.
+They choose a reported scope (account-wide, character-specific or unknown);
+the site does not validate it. Entries follow the character's public/private
+setting, and the displayed update time is the website entry time, not an
+in-game completion time. There is no achievement catalog or importer.
 
 Guild advertisements, a Discord directory, guild house instructions,
-messaging, achievements, crafting, collections, comparison and leaderboards
-are future scope and are not implemented. A proposed PC/Mac add-on would
+messaging, crafting, collections, comparison and leaderboards remain incomplete.
+Guild listings exist, but applications and recruitment workflows do not.
+A proposed PC/Mac add-on would
 export on demand (potentially by QR code or copy/paste) and require user review
 before publication; feasibility and rights have not been established.
 
@@ -92,3 +91,6 @@ not affiliated with or endorsed by ZeniMax Online Studios or Bethesda. The
 assets remain subject to the included 2025 ESO Brand Guide and applicable ESO
 terms. Official logos and key art must not be presented as the application's own
 brand or as evidence of endorsement.
+The supplied brand guide and the provenance of the separately supplied group
+image have not yet been verified; their presence does not establish a license
+for every use.

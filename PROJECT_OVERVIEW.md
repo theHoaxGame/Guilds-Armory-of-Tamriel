@@ -63,14 +63,15 @@ patch notes before balancing, set, skill or update-sensitive data is published.
 
 ## Explicitly not yet implemented
 
-- Guild profiles and directory.
+- Guild application and recruitment workflows (basic guild profiles and directory exist).
 - Player recruitment cards.
 - Guild applications and recruitment dashboards.
 - Events and event registration.
 - Group finder, waitlists and role selection.
 - Guild rankings and leaderboards.
 - Guild management roles and officer permissions.
-- Character comparison and achievement/collection databases.
+- Character comparison and achievement/collection catalogs. A manual,
+  unverified achievement showcase is available on character profiles.
 - Discussion boards, notifications, follows and bookmarks.
 - Image uploads, moderation records and account recovery.
 - Any official or unofficial live ESO synchronization.

@@ -72,6 +72,21 @@ function optional(params, name, max = 120) {
   if (value.length > max) throw new Error(`${name.replaceAll('_', ' ')} is too long.`);
   return value;
 }
+function safeHttpUrl(value) {
+  try {
+    const url = new URL(value);
+    return url.protocol === 'https:' || url.protocol === 'http:' ? url.href : '';
+  } catch {
+    return '';
+  }
+}
+function optionalUrl(params, name) {
+  const value = optional(params, name, 2048);
+  if (!value) return '';
+  const url = safeHttpUrl(value);
+  if (!url) throw new Error(`${name} must be a complete HTTP or HTTPS URL.`);
+  return url;
+}
 function integer(params, name, max) {
   const raw = (params.get(name) || '').trim();
   if (!raw) return 0;
@@ -138,6 +153,16 @@ function buildForm(b, session, action) {
     ${field('notes', 'Notes', b.notes, { textarea: true })}
     <button class="button">Save build</button></form>`;
 }
+function achievementsHtml(characterId, achievements, editable, session) {
+  const base = `/characters/${characterId}/achievements`;
+  const form = (achievement, action) => `<form method="post" action="${action}" class="form-grid">${csrf(session)}
+    ${field('name', 'Achievement name', achievement.name, { required: true })}
+    ${select('scope', 'Reported scope', ['Unknown', 'Account-wide', 'Character-specific'], achievement.scope || 'Unknown')}
+    ${field('notes', 'Notes', achievement.notes, { textarea: true, max: 1000 })}
+    <button class="button">Save achievement</button></form>`;
+  const cards = achievements.map(a => `<article class="panel"><h3>${esc(a.name)}</h3><p>${esc(a.scope)} · Updated ${stamp(a.updated)} UTC</p>${a.notes ? `<p class="preserve">${esc(a.notes)}</p>` : ''}${editable ? `<details><summary>Edit achievement</summary>${form(a, `${base}/${a.id}/edit`)}</details><form method="post" action="${base}/${a.id}/delete">${csrf(session)}<button class="text-button">Remove achievement</button></form>` : ''}</article>`).join('');
+  return `<section><div class="section-title"><div><span class="eyebrow">YOUR JOURNEY</span><h2>Achievements</h2></div></div><p class="muted">Manually entered and unverified. Scope is reported by the player; entries follow this character's privacy setting and are not proof of completion.</p><div class="details-grid">${cards || notice('No achievements added yet.')}</div>${editable ? `<details class="panel"><summary>Add achievement</summary>${form({}, base)}</details>` : ''}</section>`;
+}
 function guildForm(g, session, action) {
   const selected = new Set(g.focuses || []);
   return `<form class="panel form-grid" method="post" action="${action}">${csrf(session)}
@@ -160,9 +185,12 @@ function guildForm(g, session, action) {
     <p class="muted full">Listings are community-submitted and not verified until independently confirmed.</p>
     <button class="button">Save guild</button></form>`;
 }
-function setCounts(items) {
+function setCounts(items, bar) {
   const counts = new Map();
   for (const item of items) {
+    if (item.slot.startsWith('Front ') || item.slot.startsWith('Back ')) {
+      if (!item.slot.startsWith(`${bar} `)) continue;
+    }
     if (!item.set_name) continue;
     counts.set(item.set_name, (counts.get(item.set_name) || 0) + (item.two_handed ? 2 : 1));
   }
@@ -173,11 +201,11 @@ function equipmentHtml(c, b, items, owner, session) {
   const bySlot = new Map(items.map(item => [item.slot, item]));
   const cards = equipmentSlots.map(slot => {
     const item = bySlot.get(slot);
-    return `<article class="gear-card"><span class="slot">${esc(slot)}</span>${item ? `<strong>${esc(item.name)}</strong><span>${esc([item.item_type, item.quality, item.trait].filter(Boolean).join(' · '))}</span>${item.set_name ? `<span class="gold">${esc(item.set_name)}</span>` : ''}${item.enchantment ? `<span>Enchantment: ${esc(item.enchantment)}</span>` : ''}${item.details ? `<p>${esc(item.details)}</p>` : ''}${item.two_handed ? '<span>Two-handed</span>' : ''}` : '<span class="muted">Not entered</span>'}</article>`;
+    return `<article class="gear-card"><span class="slot">${esc(slot)}</span>${item ? `<strong>${esc(item.name)}</strong><span>${esc([item.item_type, item.quality, item.trait].filter(Boolean).join(' · '))}</span>${item.set_name ? `<span class="gold">${esc(item.set_name)}</span>` : ''}${item.enchantment ? `<span>Enchantment: ${esc(item.enchantment)}</span>` : ''}${item.details ? `<p>${esc(item.details)}</p>` : ''}${item.two_handed ? '<span>Two-handed</span>' : ''}${owner ? `<form method="post" action="${action}/delete">${csrf(session)}<input type="hidden" name="slot" value="${esc(slot)}"><button class="text-button">Remove</button></form>` : ''}` : '<span class="muted">Not entered</span>'}</article>`;
   }).join('');
-  const counts = setCounts(items).map(([name, count]) => `<p>${esc(name)} <b>${count}</b></p>`).join('') || '<p class="muted">No sets entered</p>';
+  const counts = ['Front', 'Back'].map(bar => `<div><h3>${bar} bar</h3>${setCounts(items, bar).map(([name, count]) => `<p>${esc(name)} <b>${count}</b></p>`).join('') || '<p class="muted">No sets entered</p>'}</div>`).join('');
   const editor = owner ? `<details class="panel"><summary>Add or replace equipment</summary><form method="post" action="${action}" class="form-grid">${csrf(session)}${select('slot', 'Slot', equipmentSlots, equipmentSlots[0])}${field('name', 'Item name', '', { required: true })}${field('set_name', 'Set name')}${field('item_type', 'Item type')}${field('quality', 'Quality')}${field('trait', 'Trait')}${field('enchantment', 'Enchantment')}${field('details', 'Details', '', { textarea: true, max: 1000 })}<label class="check"><input type="checkbox" name="two_handed" value="1"> Two-handed weapon</label><button class="button">Save item</button></form></details>` : '';
-  return `<section><div class="section-title"><div><span class="eyebrow">THE LOADOUT</span><h2>Equipment</h2></div><p>Shared armor and jewelry, plus weapon-bar entries.</p></div><div class="gear-grid">${cards}</div><div class="set-counts"><div><h3>Set pieces</h3>${counts}</div><div><h3>Weapon bars</h3><p>Front and back entries are stored separately.</p></div></div>${editor}</section>`;
+  return `<section><div class="section-title"><div><span class="eyebrow">THE LOADOUT</span><h2>Equipment</h2></div><p>Shared armor and jewelry, plus weapon-bar entries.</p></div><div class="gear-grid">${cards}</div><div class="set-counts">${counts}</div>${editor}</section>`;
 }
 
 export default {
@@ -231,7 +259,8 @@ export default {
           const buildCards = builds.results.map(b => `<a class="profile-card" href="/characters/${c.id}/builds/${b.id}"><span class="avatar">✦</span><div><h3>${esc(b.name)}</h3><p>${esc(b.category || 'Build')} · Updated ${stamp(b.updated)}</p></div><b>↗</b></a>`).join('');
           const owner = session && c.owner_id === session.id;
           const equipment = await env.DB.prepare('SELECT * FROM equipment WHERE character_id = ? AND build_id IS NULL').bind(c.id).all();
-          return response(c.name, `<a class="back" href="/characters">← All characters</a>${pageTitle(`${c.platform} / ${c.region} · ${c.is_public ? 'PUBLIC' : 'PRIVATE'}`, c.name, `${c.account_name} · ${c.race} · ${c.class} · ${c.alliance}`)}<div class="meta">${esc(c.title)} · Level ${c.level} · ${c.champion_points} CP · Mundus: ${esc(c.mundus)} · Self-reported</div>${owner ? `<div class="actions"><a class="button secondary" href="/characters/${c.id}/edit">Edit profile</a><a class="button" href="/characters/${c.id}/builds/new">Create build</a></div>` : ''}${equipmentHtml(c, null, equipment.results, owner, session)}<section><div class="section-title"><div><span class="eyebrow">WAYS TO PLAY</span><h2>Builds</h2></div></div><div class="profile-list">${buildCards || notice('No builds added yet.')}</div></section>`, session);
+          const achievements = await env.DB.prepare('SELECT * FROM achievements WHERE character_id = ? ORDER BY updated DESC, id').bind(c.id).all();
+          return response(c.name, `<a class="back" href="/characters">← All characters</a>${pageTitle(`${c.platform} / ${c.region} · ${c.is_public ? 'PUBLIC' : 'PRIVATE'}`, c.name, `${c.account_name} · ${c.race} · ${c.class} · ${c.alliance}`)}<div class="meta">${esc(c.title)} · Level ${c.level} · ${c.champion_points} CP · Mundus: ${esc(c.mundus)} · Self-reported</div>${owner ? `<div class="actions"><a class="button secondary" href="/characters/${c.id}/edit">Edit profile</a><a class="button" href="/characters/${c.id}/builds/new">Create build</a></div>` : ''}${equipmentHtml(c, null, equipment.results, owner, session)}${achievementsHtml(c.id, achievements.results, owner, session)}<section><div class="section-title"><div><span class="eyebrow">WAYS TO PLAY</span><h2>Builds</h2></div></div><div class="profile-list">${buildCards || notice('No builds added yet.')}</div></section>`, session);
         }
         if (method === 'GET' && tail === 'edit' && session && c.owner_id === session.id) return response('Edit character', `${pageTitle('TAMRIEL ARMORY', 'Edit character.', c.name)}${await characterForm(env, c, session, `/characters/${c.id}/edit`)}`, session);
         if (method === 'GET' && tail === 'builds/new' && session && c.owner_id === session.id) return response('Create build', `${pageTitle('TAMRIEL ARMORY', 'Create build.', c.name)}${buildForm({}, session, `/characters/${c.id}/builds/new`)}`, session);
@@ -278,7 +307,8 @@ export default {
           const tags = focusRows.results.map(r => `<span class="tag">${esc(r.focus)}</span>`).join('');
           const accent = /^#[0-9a-f]{6}$/i.test(g.accent) ? g.accent : '#d8b77c';
           const owner = session && g.owner_id === session.id;
-          return response(g.name, `<a class="back" href="/guilds">← All guilds</a><section class="guild-profile" style="--guild-accent:${esc(accent)}"><div class="guild-banner"><div class="guild-emblem large">${esc(g.name[0]?.toUpperCase())}</div><div><span class="eyebrow">COMMUNITY-SUBMITTED GUILD</span><h1>${esc(g.name)}</h1><p>${esc(g.platform)} · ${esc(g.region)} · ${esc(g.alliance)}</p></div></div><div class="guild-stats"><article><span>Members</span><strong>${g.member_count}</strong></article><article><span>Recruitment</span><strong>${esc(g.recruitment)}</strong></article><article><span>Activity</span><strong>${esc(g.activity)}</strong></article><article><span>Minimum CP</span><strong>${g.min_cp}</strong></article></div><div class="guild-body"><article class="panel"><h2>About</h2><p class="preserve">${esc(g.description || 'No description provided.')}</p><div class="tag-list">${tags}</div></article><aside class="panel"><h3>Guild details</h3><p>Language: ${esc(g.language)}</p><p>Beginner friendly: ${g.beginner_friendly ? 'Yes' : 'No'}</p><p>Voice chat: ${g.voice_required ? 'Required' : 'Not required'}</p>${g.discord ? `<p><a href="${esc(g.discord)}" rel="nofollow noopener" target="_blank">Discord invitation ↗</a></p>` : ''}${g.website ? `<p><a href="${esc(g.website)}" rel="nofollow noopener" target="_blank">Guild website ↗</a></p>` : ''}<p class="muted">Updated ${stamp(g.updated)} · Community-submitted</p></aside></div>${owner ? `<div class="actions"><a class="button secondary" href="/guilds/${g.id}/edit">Edit guild</a></div>` : ''}</section>`, session);
+          const discordUrl = safeHttpUrl(g.discord), websiteUrl = safeHttpUrl(g.website);
+          return response(g.name, `<a class="back" href="/guilds">← All guilds</a><section class="guild-profile" style="--guild-accent:${esc(accent)}"><div class="guild-banner"><div class="guild-emblem large">${esc(g.name[0]?.toUpperCase())}</div><div><span class="eyebrow">COMMUNITY-SUBMITTED GUILD</span><h1>${esc(g.name)}</h1><p>${esc(g.platform)} · ${esc(g.region)} · ${esc(g.alliance)}</p></div></div><div class="guild-stats"><article><span>Members</span><strong>${g.member_count}</strong></article><article><span>Recruitment</span><strong>${esc(g.recruitment)}</strong></article><article><span>Activity</span><strong>${esc(g.activity)}</strong></article><article><span>Minimum CP</span><strong>${g.min_cp}</strong></article></div><div class="guild-body"><article class="panel"><h2>About</h2><p class="preserve">${esc(g.description || 'No description provided.')}</p><div class="tag-list">${tags}</div></article><aside class="panel"><h3>Guild details</h3><p>Language: ${esc(g.language)}</p><p>Beginner friendly: ${g.beginner_friendly ? 'Yes' : 'No'}</p><p>Voice chat: ${g.voice_required ? 'Required' : 'Not required'}</p>${discordUrl ? `<p><a href="${esc(discordUrl)}" rel="nofollow noopener" target="_blank">Discord invitation ↗</a></p>` : ''}${websiteUrl ? `<p><a href="${esc(websiteUrl)}" rel="nofollow noopener" target="_blank">Guild website ↗</a></p>` : ''}<p class="muted">Updated ${stamp(g.updated)} · Community-submitted</p></aside></div>${owner ? `<div class="actions"><a class="button secondary" href="/guilds/${g.id}/edit">Edit guild</a></div>` : ''}</section>`, session);
         }
         if (method === 'GET' && tail === 'edit' && session && g.owner_id === session.id) {
           const focusRows = await env.DB.prepare('SELECT focus FROM guild_focuses WHERE guild_id = ?').bind(g.id).all();
@@ -326,6 +356,20 @@ export default {
         if (path === '/logout') {
           await env.DB.prepare('DELETE FROM sessions WHERE csrf = ?').bind(session.csrf).run();
           return redirect('/', 'tamriel_session=; HttpOnly; Secure; SameSite=Lax; Path=/; Max-Age=0');
+        }
+        const achievementAction = path.match(/^\/characters\/([a-f0-9-]+)\/achievements(?:\/([a-f0-9-]+)\/(edit|delete))?$/);
+        if (achievementAction) {
+          const [, characterId, achievementId, action] = achievementAction;
+          const c = await env.DB.prepare('SELECT id, owner_id FROM characters WHERE id = ?').bind(characterId).first();
+          if (!c || c.owner_id !== session.id) return errorResponse(404, 'Character not found.', session);
+          if (achievementId && !await env.DB.prepare('SELECT id FROM achievements WHERE id = ? AND character_id = ?').bind(achievementId, c.id).first()) return errorResponse(404, 'Achievement not found.', session);
+          if (action === 'delete') await env.DB.prepare('DELETE FROM achievements WHERE id = ? AND character_id = ?').bind(achievementId, c.id).run();
+          else {
+            const values = [required(params, 'name'), choice(params, 'scope', ['Unknown', 'Account-wide', 'Character-specific']), optional(params, 'notes', 1000), new Date().toISOString()];
+            if (achievementId) await env.DB.prepare('UPDATE achievements SET name = ?, scope = ?, notes = ?, updated = ? WHERE id = ? AND character_id = ?').bind(...values, achievementId, c.id).run();
+            else await env.DB.prepare('INSERT INTO achievements (name, scope, notes, updated, id, character_id) VALUES (?, ?, ?, ?, ?, ?)').bind(...values, crypto.randomUUID(), c.id).run();
+          }
+          return redirect(`/characters/${c.id}`);
         }
         if (path === '/characters/new') {
           const id = crypto.randomUUID();
@@ -384,14 +428,14 @@ export default {
             choice(params, 'region', regions), choice(params, 'alliance', alliances), integer(params, 'member_count', 100000),
             choice(params, 'activity', activities), choice(params, 'recruitment', recruitment), optional(params, 'language', 40),
             params.get('voice_required') === '1' ? 1 : 0, params.get('beginner_friendly') === '1' ? 1 : 0,
-            integer(params, 'min_cp', 3600), optional(params, 'discord', 2048), optional(params, 'website', 2048),
+            integer(params, 'min_cp', 3600), optionalUrl(params, 'discord'), optionalUrl(params, 'website'),
             /^#[0-9a-f]{6}$/i.test(accent) ? accent : '#d8b77c', params.get('is_public') === '1' ? 1 : 0, new Date().toISOString()).run();
           for (const focus of [...new Set(params.getAll('focus'))].filter(v => guildFocuses.includes(v))) {
             await env.DB.prepare('INSERT INTO guild_focuses (guild_id, focus) VALUES (?, ?)').bind(id, focus).run();
           }
           return redirect(`/guilds/${id}`);
         }
-        const equipmentCreate = path.match(/^\/characters\/([a-f0-9-]+)(?:\/builds\/([a-f0-9-]+))?\/equipment$/);
+        const equipmentCreate = path.match(/^\/characters\/([a-f0-9-]+)(?:\/builds\/([a-f0-9-]+))?\/equipment(\/delete)?$/);
         if (equipmentCreate) {
           const c = await env.DB.prepare('SELECT * FROM characters WHERE id = ?').bind(equipmentCreate[1]).first();
           if (!c || c.owner_id !== session.id) return errorResponse(404, 'Character not found.', session);
@@ -401,16 +445,28 @@ export default {
             if (!b) return errorResponse(404, 'Build not found.', session);
           }
           const slot = choice(params, 'slot', equipmentSlots);
+          const target = buildId ? `/characters/${c.id}/builds/${buildId}` : `/characters/${c.id}`;
+          const filter = buildId ? 'build_id = ?' : 'build_id IS NULL';
+          const args = buildId ? [c.id, buildId, slot] : [c.id, slot];
+          const remove = env.DB.prepare(`DELETE FROM equipment WHERE character_id = ? AND ${filter} AND slot = ?`).bind(...args);
+          if (equipmentCreate[3]) {
+            await remove.run();
+            return redirect(target);
+          }
           const twoHanded = params.get('two_handed') === '1';
           if (twoHanded && !['Front main hand', 'Back main hand'].includes(slot)) throw new Error('Only a main-hand weapon can be two-handed.');
-          const itemId = crypto.randomUUID();
-          if (buildId) await env.DB.prepare('DELETE FROM equipment WHERE character_id = ? AND build_id = ? AND slot = ?').bind(c.id, buildId, slot).run();
-          else await env.DB.prepare('DELETE FROM equipment WHERE character_id = ? AND build_id IS NULL AND slot = ?').bind(c.id, slot).run();
-          await env.DB.prepare(`INSERT INTO equipment (id, character_id, build_id, slot, name, set_name, item_type, quality, trait, enchantment, details, two_handed)
-            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`).bind(itemId, c.id, buildId, slot, required(params, 'name'),
+          const items = buildId
+            ? await env.DB.prepare('SELECT * FROM equipment WHERE character_id = ? AND build_id = ?').bind(c.id, buildId).all()
+            : await env.DB.prepare('SELECT * FROM equipment WHERE character_id = ? AND build_id IS NULL').bind(c.id).all();
+          const bar = slot.split(' ')[0];
+          if (twoHanded && items.results.some(i => i.slot === `${bar} off hand`)) throw new Error('Remove the off-hand item before equipping a two-handed weapon.');
+          if (slot.endsWith('off hand') && items.results.some(i => i.slot === `${bar} main hand` && i.two_handed)) throw new Error('Remove the two-handed weapon before equipping an off-hand item.');
+          const insert = env.DB.prepare(`INSERT INTO equipment (id, character_id, build_id, slot, name, set_name, item_type, quality, trait, enchantment, details, two_handed)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`).bind(crypto.randomUUID(), c.id, buildId, slot, required(params, 'name'),
             optional(params, 'set_name'), optional(params, 'item_type'), optional(params, 'quality'), optional(params, 'trait'),
-            optional(params, 'enchantment'), optional(params, 'details', 1000), twoHanded ? 1 : 0).run();
-          return redirect(buildId ? `/characters/${c.id}/builds/${buildId}` : `/characters/${c.id}`);
+            optional(params, 'enchantment'), optional(params, 'details', 1000), twoHanded ? 1 : 0);
+          await env.DB.batch([remove, insert]);
+          return redirect(target);
         }
         const guildEdit = path.match(/^\/guilds\/([a-f0-9-]+)\/edit$/);
         if (guildEdit) {
@@ -422,7 +478,7 @@ export default {
             choice(params, 'region', regions), choice(params, 'alliance', alliances), integer(params, 'member_count', 100000),
             choice(params, 'activity', activities), choice(params, 'recruitment', recruitment), optional(params, 'language', 40),
             params.get('voice_required') === '1' ? 1 : 0, params.get('beginner_friendly') === '1' ? 1 : 0,
-            integer(params, 'min_cp', 3600), optional(params, 'discord', 2048), optional(params, 'website', 2048),
+            integer(params, 'min_cp', 3600), optionalUrl(params, 'discord'), optionalUrl(params, 'website'),
             /^#[0-9a-f]{6}$/i.test(accent) ? accent : '#d8b77c', params.get('is_public') === '1' ? 1 : 0,
             new Date().toISOString(), g.id, session.id).run();
           await env.DB.prepare('DELETE FROM guild_focuses WHERE guild_id = ?').bind(g.id).run();
