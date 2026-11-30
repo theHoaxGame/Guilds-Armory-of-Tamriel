@@ -154,19 +154,31 @@ owner can edit a held listing privately and see the hold reason; releasing a
 hold does not republish it. Holds are recorded with reasons, actors and times,
 and are deleted with the listing owner's account. They do not suspend accounts,
 prevent replacement listings, or apply to groups. A staffed review process and
-other enforcement tools remain incomplete.
+other enforcement tools remain limited.
 Reports can contain private text: restrict database access and moderator roles
 to trusted operators, and establish retention and incident procedures.
 
-Site owners can assign administrator and moderator ranks at `/admin`, with
-separate user-management, report-review and listing-hold permissions. Listing
-holds also require report-review permission. Only owners can manage
-administrators; administrators with user-management permission can manage
-lower ranks, cannot grant permissions they lack, and cannot edit themselves or
-peers. Changes require the actor's current password and are recorded in
-`staff_audit`. These are website permissions, not ESO guild ranks. The panel
-does not yet suspend users. Owners must be appointed
-out of band; there is no self-service owner promotion.
+The rank hierarchy is Owner, Full Admin, Web Admin, Senior Moderator, Moderator,
+Steward, and Member. The existing administrator rank is displayed as Full Admin;
+existing grants do not change. User-management, report-review and listing-hold
+permissions are separately granted, and listing holds require report-review.
+Staff with user-management permission can manage only lower ranks, cannot grant
+permissions they lack, and cannot edit themselves or peers. Owners are appointed
+out of band. Rank filters and a banned-account filter are available at `/admin`.
+Character search shows only ordinary, unbanned members to non-administrators;
+existing public direct links remain accessible.
+
+Administrators with user-management permission can ban or unban lower-ranked
+accounts. A ban revokes existing sessions and prevents sign-in until lifted;
+password recovery does not lift it. Only owners can manage exact-address IP
+bans, to reduce the risk of blocking privileged users. An IP ban may affect
+unrelated people sharing the address and can be bypassed as addresses change.
+The Pages runtime uses Cloudflare's `CF-Connecting-IP`; the local runtime uses
+the socket address and must not be deployed behind an untrusted proxy for this
+purpose. IP bans require the operator to provide the address; no IP discovery
+tool is included. Ban actions require the current password and are recorded with
+their reason in `ban_audit`. IP addresses and the audit history persist until
+removed by an operator; no automated retention policy exists.
 
 After independently verifying an account's identity, a database operator can
 appoint an owner using D1 (replace the example with the verified website username):

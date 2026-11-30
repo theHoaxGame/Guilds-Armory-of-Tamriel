@@ -47,8 +47,8 @@ function moderationView(reports, contentReports, holds, session) {
 const moderationActor = `EXISTS (SELECT 1 FROM staff_access a JOIN users actor ON actor.id=a.user_id JOIN sessions x ON x.user_id=a.user_id
   WHERE a.user_id=? AND actor.password_hash=? AND x.csrf=? AND x.expires>?
   AND (a.rank='owner' OR (a.review_reports=1 AND a.moderate_content=1))
-  AND (CASE a.rank WHEN 'owner' THEN 3 WHEN 'administrator' THEN 2 WHEN 'moderator' THEN 1 ELSE 0 END) >
-      COALESCE((SELECT CASE rank WHEN 'owner' THEN 3 WHEN 'administrator' THEN 2 WHEN 'moderator' THEN 1 ELSE 0 END FROM staff_access WHERE user_id=subject_id),0))`;
+  AND (CASE a.rank WHEN 'owner' THEN 6 WHEN 'administrator' THEN 5 WHEN 'web_admin' THEN 4 WHEN 'senior_moderator' THEN 3 WHEN 'moderator' THEN 2 WHEN 'steward' THEN 1 ELSE 0 END) >
+      COALESCE((SELECT CASE rank WHEN 'owner' THEN 6 WHEN 'administrator' THEN 5 WHEN 'web_admin' THEN 4 WHEN 'senior_moderator' THEN 3 WHEN 'moderator' THEN 2 WHEN 'steward' THEN 1 ELSE 0 END FROM staff_access WHERE user_id=subject_id),0))`;
 const createHoldSql = `INSERT INTO moderation_holds (id, content_type, content_id, subject_id, report_id, actor_id, reason, created)
   SELECT ?, r.content_type, r.content_id, r.subject_id, r.id, ?, ?, ? FROM content_reports r
   WHERE r.id=? AND r.status='Pending' AND r.subject_id!=? AND r.reporter_id!=?
@@ -69,15 +69,37 @@ const reportTargets = {
   groups: { table: 'groups', type: 'group', title: 'title', snapshot: 'description', publicFilter: "starts_at > strftime('%Y-%m-%dT%H:%M:%fZ','now','-12 hours')" },
   communities: { table: 'discord_communities', type: 'discord', title: 'name', snapshot: "description || ' · Invite: ' || invite", publicFilter: 'is_public=1' }
 };
-function adminView(users, session, query) {
-  const levels = { member: 0, moderator: 1, administrator: 2, owner: 3 };
+const rankLabels = { owner: 'Owner', administrator: 'Full Admin', web_admin: 'Web Admin', senior_moderator: 'Senior Moderator', moderator: 'Moderator', steward: 'Steward', member: 'Member' };
+const rankLevels = { member: 0, steward: 1, moderator: 2, senior_moderator: 3, web_admin: 4, administrator: 5, owner: 6 };
+function canonicalIp(input) {
+  if (!input || input !== input.trim()) return null;
+  if (/^\d{1,3}(\.\d{1,3}){3}$/.test(input)) {
+    const parts = input.split('.');
+    return parts.every(part => String(Number(part)) === part && Number(part) <= 255) ? parts.join('.') : null;
+  }
+  if (!/^[\da-f:.]+$/i.test(input) || !input.includes(':')) return null;
+  try {
+    const hostname = new URL(`http://[${input}]/`).hostname.slice(1, -1);
+    const mapped = hostname.match(/^::ffff:([\da-f]{1,4}):([\da-f]{1,4})$/);
+    if (!mapped) return hostname;
+    const a = parseInt(mapped[1], 16), b = parseInt(mapped[2], 16);
+    return [a >> 8, a & 255, b >> 8, b & 255].join('.');
+  } catch { return null; }
+}
+function adminView(users, session, query, selectedRanks, bannedOnly) {
   const cards = users.map(u => {
-    const editable = u.id !== session.id && levels[u.rank] < levels[session.staff_rank];
-    const options = ['member', 'moderator', ...(session.staff_rank === 'owner' ? ['administrator'] : [])];
-    const form = editable ? `<form method="post" action="/admin/access" class="form-grid">${csrf(session)}<input type="hidden" name="user_id" value="${esc(u.id)}"><label>Rank<select name="rank">${options.map(rank => `<option value="${rank}" ${rank === u.rank ? 'selected' : ''}>${esc(rank)}</option>`).join('')}</select></label><label class="check"><input type="checkbox" name="manage_users" value="1" ${u.manage_users ? 'checked' : ''}> Manage users and staff access (administrators only)</label><label class="check"><input type="checkbox" name="review_reports" value="1" ${u.review_reports ? 'checked' : ''}> Review reports</label><label class="check"><input type="checkbox" name="moderate_content" value="1" ${u.moderate_content ? 'checked' : ''}> Place and release listing holds (requires report review)</label>${field('password', 'Your current password', '', { type: 'password', required: true, max: 128 })}<button class="button">Save permissions</button></form>` : '<p class="muted">Your own account and accounts of equal or higher rank cannot be edited here.</p>';
-    return `<article class="panel"><h2>${esc(u.username)}</h2><p>Rank: ${esc(u.rank)}</p>${form}</article>`;
+    const editable = u.id !== session.id && rankLevels[u.rank] < rankLevels[session.staff_rank];
+    const options = Object.keys(rankLevels).filter(rank => rankLevels[rank] < rankLevels[session.staff_rank]);
+    const form = editable ? `<form method="post" action="/admin/access" class="form-grid">${csrf(session)}<input type="hidden" name="user_id" value="${esc(u.id)}"><label>Rank<select name="rank">${options.map(rank => `<option value="${rank}" ${rank === u.rank ? 'selected' : ''}>${esc(rankLabels[rank])}</option>`).join('')}</select></label><label class="check"><input type="checkbox" name="manage_users" value="1" ${u.manage_users ? 'checked' : ''}> Manage users and staff access (administrators only)</label><label class="check"><input type="checkbox" name="review_reports" value="1" ${u.review_reports ? 'checked' : ''}> Review reports</label><label class="check"><input type="checkbox" name="moderate_content" value="1" ${u.moderate_content ? 'checked' : ''}> Place and release listing holds (requires report review)</label>${field('password', 'Your current password', '', { type: 'password', required: true, max: 128 })}<button class="button">Save permissions</button></form>` : '<p class="muted">Your own account and accounts of equal or higher rank cannot be edited here.</p>';
+    const ban = editable ? `<form method="post" action="/admin/ban" class="form-grid">${csrf(session)}<input type="hidden" name="user_id" value="${esc(u.id)}"><input type="hidden" name="active" value="${u.banned ? '0' : '1'}">${field('reason', u.banned ? 'Reason for lifting ban' : 'Reason for ban', '', { required: true, max: 1000 })}${field('password', 'Your current password', '', { type: 'password', required: true, max: 128 })}<button class="button secondary">${u.banned ? 'Lift ban' : 'Ban account'}</button></form>` : '';
+    return `<article class="panel"><h2>${esc(u.username)}</h2><p>Rank: ${esc(rankLabels[u.rank])} · ${u.banned ? 'Banned' : 'Active'}</p>${form}${ban}</article>`;
   }).join('');
-  return `${pageTitle('ADMINISTRATION', 'Manage users.', 'Ranks limit whom staff can manage. Only explicitly granted permissions are available.')}<p><a class="button secondary" href="/admin/featured">Manage featured listings</a></p><form method="get" action="/admin" class="panel filters">${field('q', 'Search website username', query, { max: 40 })}<button class="button">Search</button></form><p class="muted">Members have no staff permissions. Administrators may manage only lower ranks and cannot grant permissions they do not have. Owners are appointed outside the site.</p><div class="profile-list">${cards || notice('No users found.')}</div>`;
+  const filters = Object.entries(rankLabels).map(([rank, label]) => `<label class="check"><input type="checkbox" name="rank" value="${rank}" ${selectedRanks.includes(rank) ? 'checked' : ''}> ${esc(label)}</label>`).join('');
+  return `${pageTitle('ADMINISTRATION', 'Manage users.', 'Ranks limit whom staff can manage. Only explicitly granted permissions are available.')}<p><a class="button secondary" href="/admin/featured">Manage featured listings</a>${session.staff_rank === 'owner' ? ' <a class="button secondary" href="/admin/ip-bans">Manage IP bans</a>' : ''}</p><form method="get" action="/admin" class="panel filters">${field('q', 'Search website username', query, { max: 40 })}<fieldset><legend>Filter by rank (none selected shows all)</legend>${filters}</fieldset><label class="check"><input type="checkbox" name="banned" value="1" ${bannedOnly ? 'checked' : ''}> Banned accounts only</label><button class="button">Search</button></form><p class="muted">Members have no staff permissions. Administrators may manage only lower ranks and cannot grant permissions they do not have. Owners are appointed outside the site.</p><div class="profile-list">${cards || notice('No users found.')}</div>`;
+}
+function ipBansView(entries, session, query) {
+  const cards = entries.map(entry => `<article class="panel"><h3>${esc(entry.address)}</h3><p class="preserve">${esc(entry.reason)}</p><form method="post" action="/admin/ip-bans" class="form-grid">${csrf(session)}<input type="hidden" name="address" value="${esc(entry.address)}"><input type="hidden" name="active" value="0">${field('reason', 'Reason for lifting ban', '', { required: true, max: 1000 })}${field('password', 'Your current password', '', { type: 'password', required: true, max: 128 })}<button class="button secondary">Lift IP ban</button></form></article>`).join('');
+  return `${pageTitle('ADMINISTRATION', 'IP bans.', 'Exact-address blocks, available only to owners.')}<p>IP addresses can be shared or change. Blocking one can affect unrelated users and can be bypassed; addresses, reasons and staff actions are retained in the ban audit. Your current address cannot be blocked here.</p><form method="post" action="/admin/ip-bans" class="panel form-grid">${csrf(session)}<input type="hidden" name="active" value="1">${field('address', 'Exact IPv4 or IPv6 address', '', { required: true, max: 45 })}${field('reason', 'Reason for ban', '', { required: true, max: 1000 })}${field('password', 'Your current password', '', { type: 'password', required: true, max: 128 })}<button class="button">Ban IP address</button></form><form method="get" class="panel filters">${field('q', 'Search IP address', query, { max: 45 })}<button class="button">Search</button></form><p class="muted">Showing up to 100 matches.</p><div class="profile-list">${cards || notice('No active IP bans.')}</div><p><a href="/admin">Return to administration</a></p>`;
 }
 const featuredTables = { guild: 'guilds', event: 'guild_events', discord: 'discord_communities' };
 function featuredAdminView(listings, session, query) {
@@ -89,11 +111,24 @@ const staffUpdateSql = `INSERT INTO staff_access (user_id, rank, manage_users, r
   JOIN users acting ON acting.id=actor.user_id
   WHERE target.id=? AND target.id!=actor.user_id
     AND acting.password_hash=? AND EXISTS (SELECT 1 FROM sessions WHERE user_id=actor.user_id AND csrf=? AND expires>?)
-    AND (actor.rank='owner' OR (actor.rank='administrator' AND actor.manage_users=1))
-    AND (CASE ? WHEN 'administrator' THEN 2 WHEN 'moderator' THEN 1 ELSE 0 END) < (CASE actor.rank WHEN 'owner' THEN 3 WHEN 'administrator' THEN 2 ELSE 0 END)
-    AND COALESCE((SELECT CASE rank WHEN 'owner' THEN 3 WHEN 'administrator' THEN 2 WHEN 'moderator' THEN 1 ELSE 0 END FROM staff_access WHERE user_id=target.id), 0) < (CASE actor.rank WHEN 'owner' THEN 3 WHEN 'administrator' THEN 2 ELSE 0 END)
+    AND (actor.rank='owner' OR (actor.rank IN ('administrator','web_admin') AND actor.manage_users=1))
+    AND (CASE ? WHEN 'administrator' THEN 5 WHEN 'web_admin' THEN 4 WHEN 'senior_moderator' THEN 3 WHEN 'moderator' THEN 2 WHEN 'steward' THEN 1 ELSE 0 END) < (CASE actor.rank WHEN 'owner' THEN 6 WHEN 'administrator' THEN 5 WHEN 'web_admin' THEN 4 ELSE 0 END)
+    AND COALESCE((SELECT CASE rank WHEN 'owner' THEN 6 WHEN 'administrator' THEN 5 WHEN 'web_admin' THEN 4 WHEN 'senior_moderator' THEN 3 WHEN 'moderator' THEN 2 WHEN 'steward' THEN 1 ELSE 0 END FROM staff_access WHERE user_id=target.id), 0) < (CASE actor.rank WHEN 'owner' THEN 6 WHEN 'administrator' THEN 5 WHEN 'web_admin' THEN 4 ELSE 0 END)
     AND (?=0 OR actor.rank='owner' OR actor.review_reports=1) AND (?=0 OR actor.rank='owner' OR actor.moderate_content=1)
   ON CONFLICT(user_id) DO UPDATE SET rank=excluded.rank, manage_users=excluded.manage_users, review_reports=excluded.review_reports, moderate_content=excluded.moderate_content, updated_by=excluded.updated_by, updated_at=excluded.updated_at`;
+const accountBanSql = `INSERT INTO user_bans (user_id,active,reason,updated_by,updated_at)
+  SELECT target.id,?,?,a.user_id,? FROM users target JOIN staff_access a ON a.user_id=? JOIN users actor ON actor.id=a.user_id
+  WHERE target.id=? AND target.id!=a.user_id AND actor.password_hash=?
+  AND EXISTS (SELECT 1 FROM sessions WHERE user_id=a.user_id AND csrf=? AND expires>?)
+  AND (a.rank='owner' OR (a.rank IN ('administrator','web_admin') AND a.manage_users=1))
+  AND COALESCE((SELECT CASE rank WHEN 'owner' THEN 6 WHEN 'administrator' THEN 5 WHEN 'web_admin' THEN 4 WHEN 'senior_moderator' THEN 3 WHEN 'moderator' THEN 2 WHEN 'steward' THEN 1 ELSE 0 END FROM staff_access WHERE user_id=target.id),0)
+    < (CASE a.rank WHEN 'owner' THEN 6 WHEN 'administrator' THEN 5 WHEN 'web_admin' THEN 4 ELSE 0 END)
+  ON CONFLICT(user_id) DO UPDATE SET active=excluded.active,reason=excluded.reason,updated_by=excluded.updated_by,updated_at=excluded.updated_at`;
+const ipBanSql = `INSERT INTO ip_bans (address,active,reason,updated_by,updated_at)
+  SELECT ?,?,?,a.user_id,? FROM staff_access a JOIN users actor ON actor.id=a.user_id
+  WHERE a.user_id=? AND a.rank='owner' AND actor.password_hash=?
+  AND EXISTS (SELECT 1 FROM sessions WHERE user_id=a.user_id AND csrf=? AND expires>?)
+  ON CONFLICT(address) DO UPDATE SET active=excluded.active,reason=excluded.reason,updated_by=excluded.updated_by,updated_at=excluded.updated_at`;
 
 function layout(title, body, session) {
   return `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><meta name="theme-color" content="#101413"><title>${esc(title)} · Tamriel Community</title><link rel="stylesheet" href="/style.css"></head><body>
@@ -104,7 +139,7 @@ function privacyNotice() {
   return `<article class="guidelines panel">${pageTitle('YOUR COMMUNITY', 'Beta privacy notice', 'How this beta handles information you choose to share.')}
     <h3>Information you provide</h3><p>We store account credentials as password hashes and store the profile, guild, Discord community, event, group, application, message, bookmark and report information you submit. Do not use your ESO password or share sensitive personal information.</p>
     <h3>Visibility</h3><p>Published profiles and listings are public; their content can be copied by others. Private character and guild profiles are available to their owners. Applications and messages are stored on the server, not end-to-end encrypted. Authorized reviewers can see reported messages or content snapshots and the report reason. Your saved guilds are private. Authorized staff can place listing holds; the owner sees the hold reason. Hold and release records are retained until the listing owner's account is deleted.</p>
-    <h3>Hosting and security</h3><p>The beta is hosted by Cloudflare, which processes requests and may collect technical information under its own policies. The site uses a seven-day session cookie for sign-in and stores security and abuse-prevention records. Authenticator secrets are encrypted using a deployment-held key. External links lead to independently operated services.</p>
+    <h3>Hosting and security</h3><p>The beta is hosted by Cloudflare, which processes requests and may collect technical information under its own policies. The site uses a seven-day session cookie for sign-in and stores security and abuse-prevention records. Administrators may ban accounts; owners can block exact IP addresses. Ban records and audit history include reasons and, for IP bans, the address; they remain until an operator removes them. Authenticator secrets are encrypted using a deployment-held key. External links lead to independently operated services.</p>
     <h3>Deletion and recovery</h3><p>Signed-in users can delete their account using the footer link. This deletes associated site records, including messages sent and received and reports involving the account, from the active database. Cloudflare point-in-time recovery may retain earlier database states for a limited period, and public content may have been copied elsewhere. Restoring a backup can reintroduce deleted records and requires operator reconciliation.</p>
     <h3>Beta limitations</h3><p>Review and response to reports are not guaranteed. A support contact, formal retention schedule, and complete privacy and legal review have not yet been established. Avoid sharing information you would not want stored on the site.</p></article>`;
 }
@@ -252,9 +287,10 @@ async function sessionFor(request, env) {
     (SELECT COUNT(*) FROM private_messages WHERE recipient_id = users.id AND read_at IS NULL) AS unread,
     COALESCE(staff.rank, 'member') AS staff_rank,
     COALESCE(staff.rank='owner' OR staff.review_reports=1, 0) AS is_moderator, COALESCE(staff.rank='owner' OR (staff.review_reports=1 AND staff.moderate_content=1), 0) AS can_moderate_content,
-    COALESCE(staff.rank='owner' OR (staff.rank='administrator' AND staff.manage_users=1), 0) AS can_manage_users
+    COALESCE(staff.rank='owner' OR (staff.rank IN ('administrator','web_admin') AND staff.manage_users=1), 0) AS can_manage_users
     FROM sessions JOIN users ON users.id = sessions.user_id LEFT JOIN staff_access staff ON staff.user_id=users.id
-    WHERE sessions.token_hash = ? AND sessions.expires > ?`).bind(tokenHash, Date.now()).first();
+    WHERE sessions.token_hash = ? AND sessions.expires > ?
+    AND NOT EXISTS (SELECT 1 FROM user_bans b WHERE b.user_id=users.id AND b.active=1)`).bind(tokenHash, Date.now()).first();
 }
 async function twoFactorAttempt(env, userId) {
   const window = Math.floor(Date.now() / 900000);
@@ -510,6 +546,8 @@ export default {
         return new Response(JSON.stringify({ status: 'ok', database: 'ready' }), { headers: { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' } });
       }
       if (path === '/style.css' || path === '/favicon.ico' || path === '/assets/original/realm.svg') return env.ASSETS.fetch(request);
+      const ip = canonicalIp(request.headers.get('CF-Connecting-IP') || '');
+      if (ip && await env.DB.prepare('SELECT 1 FROM ip_bans WHERE address=? AND active=1').bind(ip).first()) return errorResponse(403, 'Access from this address is blocked.', null);
       session = await sessionFor(request, env);
       if (path === '/groups' || path.startsWith('/groups/') || (path === '/messages/compose' && url.searchParams.has('group'))) {
         await env.DB.prepare('DELETE FROM groups WHERE id IN (SELECT id FROM groups WHERE starts_at <= ? ORDER BY starts_at LIMIT 100)').bind(groupCutoff()).run();
@@ -535,12 +573,23 @@ export default {
       if (method === 'GET' && path === '/admin') {
         if (!session?.can_manage_users) return errorResponse(404, 'Page not found.', session);
         const q = (url.searchParams.get('q') || '').trim().slice(0, 40);
+        const selectedRanks = [...new Set(url.searchParams.getAll('rank'))];
+        const bannedOnly = url.searchParams.get('banned') === '1';
+        if (selectedRanks.some(rank => !Object.hasOwn(rankLabels, rank))) return errorResponse(400, 'Invalid rank filter.', session);
+        const rankFilter = selectedRanks.length ? `AND COALESCE(s.rank,'member') IN (${selectedRanks.map(() => '?').join(',')})` : '';
         const users = (await env.DB.prepare(`SELECT u.id, u.username, COALESCE(s.rank,'member') AS rank, COALESCE(s.manage_users,0) AS manage_users,
-          COALESCE(s.review_reports,0) AS review_reports, COALESCE(s.moderate_content,0) AS moderate_content FROM users u LEFT JOIN staff_access s ON s.user_id=u.id
+          COALESCE(s.review_reports,0) AS review_reports, COALESCE(s.moderate_content,0) AS moderate_content,
+          COALESCE(b.active,0) AS banned FROM users u LEFT JOIN staff_access s ON s.user_id=u.id LEFT JOIN user_bans b ON b.user_id=u.id
           WHERE u.username LIKE ? AND EXISTS (SELECT 1 FROM staff_access a JOIN sessions x ON x.user_id=a.user_id
-            WHERE a.user_id=? AND x.csrf=? AND x.expires>? AND (a.rank='owner' OR (a.rank='administrator' AND a.manage_users=1)))
-          ORDER BY u.username LIMIT 100`).bind(`%${q}%`, session.id, session.csrf, Date.now()).all()).results;
-        return response('Administration', adminView(users, session, q), session);
+            WHERE a.user_id=? AND x.csrf=? AND x.expires>? AND (a.rank='owner' OR (a.rank IN ('administrator','web_admin') AND a.manage_users=1)))
+          AND (?=0 OR b.active=1) ${rankFilter} ORDER BY u.username LIMIT 100`).bind(`%${q}%`, session.id, session.csrf, Date.now(), bannedOnly ? 1 : 0, ...selectedRanks).all()).results;
+        return response('Administration', adminView(users, session, q, selectedRanks, bannedOnly), session);
+      }
+      if (method === 'GET' && path === '/admin/ip-bans') {
+        if (session?.staff_rank !== 'owner') return errorResponse(404, 'Page not found.', session);
+        const q = (url.searchParams.get('q') || '').trim().slice(0, 45);
+        const entries = await env.DB.prepare('SELECT address,reason FROM ip_bans WHERE active=1 AND address LIKE ? ORDER BY updated_at DESC LIMIT 100').bind(`%${q}%`).all();
+        return response('IP bans', ipBansView(entries.results, session, q), session);
       }
       if (method === 'GET' && path === '/admin/featured') {
         if (!session?.can_manage_users) return errorResponse(404, 'Page not found.', session);
@@ -575,8 +624,8 @@ export default {
           WHERE h.released IS NULL AND h.subject_id!=? AND (r.reporter_id IS NULL OR r.reporter_id!=?)
           AND EXISTS (SELECT 1 FROM staff_access a JOIN sessions x ON x.user_id=a.user_id WHERE a.user_id=? AND x.csrf=? AND x.expires>?
             AND (a.rank='owner' OR (a.review_reports=1 AND a.moderate_content=1))
-            AND (CASE a.rank WHEN 'owner' THEN 3 WHEN 'administrator' THEN 2 WHEN 'moderator' THEN 1 ELSE 0 END) >
-              COALESCE((SELECT CASE rank WHEN 'owner' THEN 3 WHEN 'administrator' THEN 2 WHEN 'moderator' THEN 1 ELSE 0 END FROM staff_access WHERE user_id=h.subject_id),0))
+            AND (CASE a.rank WHEN 'owner' THEN 6 WHEN 'administrator' THEN 5 WHEN 'web_admin' THEN 4 WHEN 'senior_moderator' THEN 3 WHEN 'moderator' THEN 2 WHEN 'steward' THEN 1 ELSE 0 END) >
+              COALESCE((SELECT CASE rank WHEN 'owner' THEN 6 WHEN 'administrator' THEN 5 WHEN 'web_admin' THEN 4 WHEN 'senior_moderator' THEN 3 WHEN 'moderator' THEN 2 WHEN 'steward' THEN 1 ELSE 0 END FROM staff_access WHERE user_id=h.subject_id),0))
           ORDER BY h.created LIMIT 100`).bind(session.id, session.id, session.id, session.csrf, Date.now()).all()).results : [];
         return response('Moderation', moderationView(reports, contentReports, holds, session), session);
       }
@@ -718,11 +767,13 @@ export default {
         const alliance = url.searchParams.get('alliance') || '';
         const klass = url.searchParams.get('class') || '';
         const race = url.searchParams.get('race') || '';
+        const allRanks = session && ['owner', 'administrator', 'web_admin'].includes(session.staff_rank) ? 1 : 0;
         const result = await env.DB.prepare(`SELECT * FROM characters WHERE is_public = 1
+          AND (?=1 OR (NOT EXISTS (SELECT 1 FROM staff_access s WHERE s.user_id=characters.owner_id AND s.rank!='member') AND NOT EXISTS (SELECT 1 FROM user_bans b WHERE b.user_id=characters.owner_id AND b.active=1)))
           AND (? = '' OR name LIKE ? OR account_name LIKE ?)
           AND (? = '' OR platform = ?) AND (? = '' OR region = ?) AND (? = '' OR alliance = ?)
           AND (? = '' OR class = ?) AND (? = '' OR race = ?) ORDER BY name LIMIT 100`)
-          .bind(q, `%${q}%`, `%${q}%`, platform, platform, region, region, alliance, alliance, klass, klass, race, race).all();
+          .bind(allRanks, q, `%${q}%`, `%${q}%`, platform, platform, region, region, alliance, alliance, klass, klass, race, race).all();
         const cards = result.results.map(c => `<a class="profile-card" href="/characters/${c.id}"><span class="avatar">${esc(c.name[0]?.toUpperCase())}</span><div><h3>${esc(c.name)}</h3><p>${esc(c.account_name)} · ${esc(c.platform)} / ${esc(c.region)}</p><span>${esc(c.race)} · ${esc(c.class)} · ${esc(c.alliance)}</span></div><b>↗</b></a>`).join('');
         return response('Character search', `${pageTitle('TAMRIEL ARMORY', 'Find your fellow adventurers.', 'Search public, self-reported character profiles.')}<form class="filters panel" method="get">${field('q', 'Character or account name', q)}${select('platform', 'Platform', platforms, platform, true)}${select('region', 'Region', regions, region, true)}${select('alliance', 'Alliance', alliances, alliance, true)}${select('class', 'Class', classes, klass, true)}${select('race', 'Race', races, race, true)}<button class="button">Search</button></form><div class="section-title"><h2>Characters</h2><p>Showing up to 100 public profiles</p></div><div class="profile-list">${cards || notice('No public characters found.')}</div>`, session);
       }
@@ -860,7 +911,7 @@ export default {
         if (!request.headers.get('Content-Type')?.startsWith('application/x-www-form-urlencoded')) return errorResponse(415, 'Unsupported request.', session);
         const params = await bodyParams(request);
 
-        if (['/register', '/login', '/recover', '/account/recovery', '/admin/access', '/admin/featured', '/admin/achievement-catalog'].includes(path) || path.startsWith('/moderation/holds/') || path.startsWith('/account/two-factor/')) {
+        if (['/register', '/login', '/recover', '/account/recovery', '/admin/access', '/admin/ban', '/admin/ip-bans', '/admin/featured', '/admin/achievement-catalog'].includes(path) || path.startsWith('/moderation/holds/') || path.startsWith('/account/two-factor/')) {
           const window = Math.floor(Date.now() / 900000);
           const ip = request.headers.get('CF-Connecting-IP') || 'unknown';
           const bucket = await sha256(`${window}:${ip}`);
@@ -898,6 +949,7 @@ export default {
           const csrfToken = randomHex(32);
           const createdSession = await env.DB.prepare(`INSERT INTO sessions (token_hash, user_id, csrf, expires)
             SELECT ?, id, ?, ? FROM users WHERE id=? AND password_hash=?
+            AND NOT EXISTS (SELECT 1 FROM user_bans WHERE user_id=users.id AND active=1)
             AND ((? IS NULL AND NOT EXISTS (SELECT 1 FROM user_two_factor WHERE user_id=users.id AND enabled=1))
               OR (? IS NOT NULL AND EXISTS (SELECT 1 FROM user_two_factor WHERE user_id=users.id AND enabled=1 AND secret=? AND last_counter=?)))`)
             .bind(tokenHash, csrfToken, Date.now() + 7 * 86400000, user.id, user.password_hash, proof?.secret || null, proof?.secret || null, proof?.secret || null, proof?.counter ?? null).run();
@@ -1009,9 +1061,9 @@ export default {
         }
         if (path === '/admin/access') {
           if (!session.can_manage_users) return errorResponse(404, 'Page not found.', session);
-          const userId = required(params, 'user_id', 64), rank = choice(params, 'rank', ['member', 'moderator', 'administrator']);
+          const userId = required(params, 'user_id', 64), rank = choice(params, 'rank', ['member', 'steward', 'moderator', 'senior_moderator', 'web_admin', 'administrator']);
           const manage = params.get('manage_users') === '1' ? 1 : 0, review = params.get('review_reports') === '1' ? 1 : 0, moderate = params.get('moderate_content') === '1' ? 1 : 0;
-          if ((rank === 'member' && (manage || review || moderate)) || (rank === 'moderator' && manage) || (moderate && !review)) return errorResponse(400, 'Invalid permissions for this rank.', session);
+          if ((rank === 'member' && (manage || review || moderate)) || (!['administrator', 'web_admin'].includes(rank) && manage) || (moderate && !review)) return errorResponse(400, 'Invalid permissions for this rank.', session);
           const password = required(params, 'password', 128), actor = await env.DB.prepare('SELECT password_hash FROM users WHERE id=?').bind(session.id).first();
           if (!actor || !(await verifyPassword(password, actor.password_hash))) return errorResponse(400, 'Invalid password.', session);
           const result = await env.DB.prepare(staffUpdateSql).bind(rank, manage, review, moderate, new Date().toISOString(), session.id, userId, actor.password_hash, session.csrf, Date.now(), rank, review, moderate).run();
@@ -1027,10 +1079,27 @@ export default {
           const result = await env.DB.prepare(`UPDATE ${featuredTables[type]} SET featured=?,featured_by=?,featured_at=? WHERE id=?
             AND EXISTS (SELECT 1 FROM staff_access a JOIN users u ON u.id=a.user_id JOIN sessions x ON x.user_id=a.user_id
               WHERE a.user_id=? AND u.password_hash=? AND x.csrf=? AND x.expires>?
-              AND (a.rank='owner' OR (a.rank='administrator' AND a.manage_users=1)))`)
+              AND (a.rank='owner' OR (a.rank IN ('administrator','web_admin') AND a.manage_users=1)))`)
             .bind(featured, session.id, new Date().toISOString(), id, session.id, actor.password_hash, session.csrf, Date.now()).run();
           if (!result.meta.changes) return errorResponse(404, 'Listing not found or action unavailable.', session);
           return redirect('/admin/featured');
+        }
+        if (path === '/admin/ban' || path === '/admin/ip-bans') {
+          if (!session.can_manage_users || (path === '/admin/ip-bans' && session.staff_rank !== 'owner')) return errorResponse(404, 'Page not found.', session);
+          const active = Number(choice(params, 'active', ['0', '1'])), reason = required(params, 'reason', 1000);
+          const actor = await env.DB.prepare('SELECT password_hash FROM users WHERE id=?').bind(session.id).first();
+          if (!actor || !(await verifyPassword(required(params, 'password', 128), actor.password_hash))) return errorResponse(400, 'Invalid password.', session);
+          let result;
+          if (path === '/admin/ban') {
+            const target = required(params, 'user_id', 64);
+            result = await env.DB.prepare(accountBanSql).bind(active, reason, new Date().toISOString(), session.id, target, actor.password_hash, session.csrf, Date.now()).run();
+          } else {
+            const address = canonicalIp(required(params, 'address', 45));
+            if (!address || (active && (!ip || address === ip))) return errorResponse(400, 'Invalid address or cannot safely block your current address.', session);
+            result = await env.DB.prepare(ipBanSql).bind(address, active, reason, new Date().toISOString(), session.id, actor.password_hash, session.csrf, Date.now()).run();
+          }
+          if (!result.meta.changes) return errorResponse(403, 'Ban action unavailable or not permitted.', session);
+          return redirect(path === '/admin/ban' ? '/admin' : '/admin/ip-bans');
         }
         if (path === '/admin/achievement-catalog') {
           if (!session.can_manage_users) return errorResponse(404, 'Page not found.', session);
@@ -1046,7 +1115,7 @@ export default {
           const result = await env.DB.prepare(`INSERT INTO achievement_catalog (id,category,name,details,created_by,created)
             SELECT ?,?,?,?,?,? WHERE EXISTS (SELECT 1 FROM staff_access a JOIN users u ON u.id=a.user_id JOIN sessions x ON x.user_id=a.user_id
               WHERE a.user_id=? AND u.password_hash=? AND x.csrf=? AND x.expires>?
-              AND (a.rank='owner' OR (a.rank='administrator' AND a.manage_users=1)))
+              AND (a.rank='owner' OR (a.rank IN ('administrator','web_admin') AND a.manage_users=1)))
             AND NOT EXISTS (SELECT 1 FROM achievement_catalog WHERE category=? AND name=? COLLATE NOCASE)`)
             .bind(`custom-${crypto.randomUUID()}`, group, name, JSON.stringify(details), session.id, new Date().toISOString(), session.id, actor.password_hash, session.csrf, Date.now(), group, name).run();
           if (!result.meta.changes) return errorResponse(400, 'Entry already exists or action unavailable.', session);
