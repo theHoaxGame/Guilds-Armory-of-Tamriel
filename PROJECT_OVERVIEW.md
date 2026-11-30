@@ -25,6 +25,22 @@ platform must not imply official affiliation or verified game data.
    real-time web synchronization is not supported by the add-on API. A future
    PC/Mac exporter must remain opt-in and user-reviewed.
 
+## Reference priority
+
+The source hierarchy for future game-data work should be:
+
+1. Official ESO patch notes and official ESO resources for current rules.
+2. ESO-Hub and UESP for navigation and cross-referencing of publicly presented
+   data.
+3. Hyperioxes and AlcastHQ for build presentation concepts and creator
+   updates, without copying proprietary text or media.
+4. ESO Logs, with explicit consent, for combat-log data rather than a complete
+   character or equipment authority.
+
+UESP should be treated as a valuable long-standing secondary reference. Its
+pages can be outdated, so its claims must be checked against current official
+patch notes before balancing, set, skill or update-sensitive data is published.
+
 ## Completed in the working implementation
 
 - SQLite persistence with foreign keys.

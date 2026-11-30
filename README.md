@@ -57,6 +57,11 @@ include [UESP's guild overview](https://en.uesp.net/wiki/Online:Guilds),
 [sets](https://eso-hub.com/en/sets/), [Pithka's Achievement Tracker](https://www.esoui.com/downloads/info2892-PithkasAchievementTracker.html),
 and [another ESOUI add-on](https://www.esoui.com/downloads/fileinfo.php?id=3648).
 Links are research references, not permission to reuse their content or data.
+UESP's [ESO Wiki](https://en.uesp.net/wiki/Main_Page) is retained as a
+long-standing lore and reference source for future work. Because ESO page
+content can lag live balance changes, UESP may be used for background
+cross-checking but must not override current official patch notes or
+user-verified game snapshots.
 
 ## Official ESO creator assets
 
