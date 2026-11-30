@@ -327,15 +327,14 @@ const trialProgressGroups = [
     ['ossein-cage', 'Ossein Cage', ['Shapers', 'Jynorah', 'Kazpian', 'Trifecta', null]]
   ], [0, 1, 2, 3, 4]],
   ['Arenas', [
-    ['blackrose-prison', 'Blackrose Prison', [null, null, null, null, 'No-death']],
+    ['blackrose-prison', 'Blackrose Prison', [null, null, null, 'Unchained', 'No-death']],
     ['maelstrom-arena', 'Maelstrom Arena', [null, null, null, null, 'No-death']],
-    ['vateshran-hollows', 'Vateshran Hollows', [null, null, null, null, 'No-death']]
-  ], [0, 1, 2, 3, 5]]
+    ['vateshran-hollows', 'Vateshran Hollows', [null, null, null, 'Spirit Slayer', 'No-death']]
+  ], [0, 1, 2, 3, 4, 5]]
 ];
 const trialProgressColumns = ['Veteran', 'Partial HM 1', 'Partial HM 2', 'Hard mode', 'Trifecta', 'No-death'];
 const trialProgressKeys = new Set(trialProgressGroups.flatMap(([, rows, columns]) => rows.flatMap(([id, , details]) =>
   columns.filter(index => ['Veteran', ...details][index]).map(index => `${id}:${index}`))));
-const hiddenArenaTrifectaKeys = new Set(['blackrose-prison:4', 'vateshran-hollows:4']);
 function trialProgressHtml(characterId, progress, editable, session) {
   const completed = new Set(progress ? JSON.parse(progress.completed) : []);
   const tables = trialProgressGroups.map(([group, rows, columns]) => `<div class="progress-table-wrap"><table class="progress-table">
@@ -1139,10 +1138,8 @@ export default {
           if (!c || c.owner_id !== session.id) return errorResponse(404, 'Character not found.', session);
           const selected = params.getAll('completed');
           if (params.get('progress_form') !== '1' || selected.length > trialProgressKeys.size || selected.some(key => !trialProgressKeys.has(key)) || new Set(selected).size !== selected.length) throw new InputError('Invalid achievement progress.');
-          const existing = await env.DB.prepare('SELECT completed FROM character_trial_progress WHERE character_id = ?').bind(c.id).first();
-          const hidden = existing ? JSON.parse(existing.completed).filter(key => hiddenArenaTrifectaKeys.has(key)) : [];
           await env.DB.prepare(`INSERT INTO character_trial_progress (character_id, completed, updated) VALUES (?, ?, ?)
-            ON CONFLICT(character_id) DO UPDATE SET completed=excluded.completed, updated=excluded.updated`).bind(c.id, JSON.stringify([...selected, ...hidden]), new Date().toISOString()).run();
+            ON CONFLICT(character_id) DO UPDATE SET completed=excluded.completed, updated=excluded.updated`).bind(c.id, JSON.stringify(selected), new Date().toISOString()).run();
           return redirect(`/characters/${c.id}#achievements`);
         }
         const achievementAction = path.match(/^\/characters\/([a-f0-9-]+)\/achievements(?:\/([a-f0-9-]+)\/(edit|delete))?$/);
