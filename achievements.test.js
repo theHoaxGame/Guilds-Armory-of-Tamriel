@@ -39,6 +39,27 @@ async function exerciseAchievements(request, region) {
   assert.equal((await get(profile)).status, 404);
   assert.equal((await get(profile, other.cookie)).status, 404);
   const ownPage = await get(profile, owner.cookie);
+  for (const activity of ['Hel Ra Citadel', 'Aetherian Archive', 'Sanctum Ophidia', 'Maw of Lorkhaj', 'Halls of Fabrication', 'Asylum Sanctorium', 'Cloudrest', 'Sunspire', 'Kyne&#39;s Aegis', 'Rockgrove', 'Lucent Citadel', 'Ossein Cage', 'Blackrose Prison', 'Maelstrom Arena', 'Vateshran Hollows']) {
+    assert.ok(ownPage.text.includes(activity), `Missing ${activity}`);
+  }
+  assert.doesNotMatch(ownPage.text, /Dreadsail Reef|Sanity&#39;s Edge/);
+  const progressPath = `${profile}/achievements/progress`;
+  const progress = new URLSearchParams({ csrf: token, progress_form: '1' });
+  for (const key of ['sunspire:1', 'sunspire:3', 'vateshran-hollows:4', 'maelstrom-arena:5']) progress.append('completed', key);
+  assert.equal((await post(progressPath, progress, owner.cookie)).status, 303);
+  assert.equal((await post(progressPath, { csrf: otherToken, progress_form: '1', completed: 'sunspire:0' }, other.cookie)).status, 404);
+  assert.equal((await post(progressPath, { csrf: 'wrong', progress_form: '1' }, owner.cookie)).status, 403);
+  assert.equal((await post(progressPath, { csrf: token, progress_form: '1', completed: 'sunspire:99' }, owner.cookie)).status, 400);
+  assert.equal((await post(progressPath, { csrf: token, progress_form: '1', completed: 'maelstrom-arena:3' }, owner.cookie)).status, 400);
+  assert.equal((await post(progressPath, { csrf: token }, owner.cookie)).status, 400);
+  const duplicate = new URLSearchParams({ csrf: token, progress_form: '1' });
+  duplicate.append('completed', 'sunspire:1'); duplicate.append('completed', 'sunspire:1');
+  assert.equal((await post(progressPath, duplicate, owner.cookie)).status, 400);
+  const savedProgress = (await get(profile, owner.cookie)).text;
+  assert.match(savedProgress, /value="sunspire:1"[^>]* checked/);
+  assert.match(savedProgress, /value="sunspire:3"[^>]* checked/);
+  assert.match(savedProgress, /value="vateshran-hollows:4"[^>]* checked/);
+  assert.match(savedProgress, /value="maelstrom-arena:5"[^>]* checked/);
   assert.match(ownPage.text, /&lt;My achievement&gt;/);
   assert.match(ownPage.text, /&lt;script&gt;not executable&lt;\/script&gt;/);
   assert.match(ownPage.text, /Manually entered and unverified/);
@@ -58,6 +79,14 @@ async function exerciseAchievements(request, region) {
   assert.equal((await post(`${profile}/edit`, { ...character, is_public: '1' }, owner.cookie)).status, 303);
   const publicPage = await get(profile);
   assert.equal(publicPage.status, 200);
+  const publicProgress = publicPage.text.split('<div class="trial-progress">')[1].split('<p class="muted">Manually entered')[0];
+  assert.equal((publicProgress.match(/aria-label="Marked completed">X/g) || []).length, 4);
+  assert.doesNotMatch(publicProgress, /type="checkbox"|Save achievement progress/);
+  assert.match(publicProgress, /Not marked completed/);
+  assert.match(publicProgress, /Not applicable/);
+  assert.equal((await post(progressPath, { csrf: otherToken, progress_form: '1', completed: 'sunspire:0' }, other.cookie)).status, 404);
+  assert.equal((await post(progressPath, { csrf: token, progress_form: '1' }, owner.cookie)).status, 303);
+  assert.doesNotMatch((await get(profile)).text, /aria-label="Marked completed">X/);
   assert.match(publicPage.text, /Revised/);
   assert.match(publicPage.text, /Character-specific/);
   assert.match(publicPage.text, /Discord: &lt;discord-name&gt;/);
@@ -437,6 +466,23 @@ async function exerciseCommunities(request, db) {
   assert.match((await get('/moderation', reviewer.cookie)).text, /discord: &lt;Community&gt;/);
 }
 
+test('trial progress migration preserves existing achievements and cascades with character deletion', () => {
+  const db = new DatabaseSync(':memory:');
+  try {
+    db.exec('PRAGMA foreign_keys = ON');
+    db.exec(fs.readFileSync(path.join(__dirname, 'migrations', '0001_initial.sql'), 'utf8'));
+    db.exec(fs.readFileSync(path.join(__dirname, 'migrations', '0002_achievements.sql'), 'utf8'));
+    db.prepare('INSERT INTO users (id, username, password_hash) VALUES (?, ?, ?)').run('owner', 'owner', 'hash');
+    db.prepare('INSERT INTO characters (id, owner_id, name, account_name, platform, region, alliance, class, race, updated) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)').run('character', 'owner', 'Hero', '@owner', 'PC/Mac', 'North America', 'Aldmeri Dominion', 'Arcanist', 'Khajiit', '2026-01-01');
+    db.prepare('INSERT INTO achievements (id, character_id, name, scope, updated) VALUES (?, ?, ?, ?, ?)').run('manual', 'character', 'Original entry', 'Unknown', '2026-01-01');
+    db.exec(fs.readFileSync(path.join(__dirname, 'migrations', '0018_trial_progress.sql'), 'utf8'));
+    db.prepare('INSERT INTO character_trial_progress (character_id, completed, updated) VALUES (?, ?, ?)').run('character', '["sunspire:1"]', '2026-01-01');
+    assert.equal(db.prepare('SELECT name FROM achievements WHERE id=?').get('manual').name, 'Original entry');
+    db.prepare('DELETE FROM characters WHERE id=?').run('character');
+    assert.equal(db.prepare('SELECT COUNT(*) AS count FROM character_trial_progress').get().count, 0);
+  } finally { db.close(); }
+});
+
 test('Discord migration preserves existing report history', () => {
   const db = new DatabaseSync(':memory:');
   try {
@@ -486,6 +532,7 @@ test('Pages Worker achievement and recruitment workflows enforce privacy and own
   db.exec(fs.readFileSync(path.join(__dirname, 'migrations', '0015_discord_directory.sql'), 'utf8'));
   db.exec(fs.readFileSync(path.join(__dirname, 'migrations', '0016_content_moderation.sql'), 'utf8'));
   db.exec(fs.readFileSync(path.join(__dirname, 'migrations', '0017_two_factor.sql'), 'utf8'));
+  db.exec(fs.readFileSync(path.join(__dirname, 'migrations', '0018_trial_progress.sql'), 'utf8'));
   t.after(() => db.close());
   const env = {
     DB: {

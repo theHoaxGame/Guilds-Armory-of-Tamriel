@@ -72,7 +72,13 @@ Character owners can manually add, edit and remove achievement showcase entries.
 They choose a reported scope (account-wide, character-specific or unknown);
 the site does not validate it. Entries follow the character's public/private
 setting, and the displayed update time is the website entry time, not an
-in-game completion time. There is no achievement catalog or importer.
+in-game completion time. A separate checklist covers the selected trials and
+arenas, including veteran, applicable individual hard modes, trifectas and
+Maelstrom no-death. Owners save their own selections; visitors see an X for
+each marked completion. Blank cells do not establish incompletion, and the
+checklist is self-reported, unverified and follows character privacy. Existing
+manual showcase entries are unaffected. There is no game-data achievement
+catalog or importer.
 
 Advanced guild advertisements, comparison and leaderboards remain incomplete.
 Owners can also add manual crafting and
