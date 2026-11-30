@@ -452,6 +452,9 @@ test('Pages Worker achievement and recruitment workflows enforce privacy and own
   const request = (url, options) => worker.fetch(new Request(`https://example.test${url}`, options), env);
   assert.equal((await request('/assets/eso/ESO_2025KeyArt.jpg')).status, 404);
   assert.equal((await request('/assets/eso/ESO_Community_Group.png')).status, 404);
+  const privacy = await request('/privacy');
+  assert.equal(privacy.status, 200);
+  assert.match(await privacy.text(), /not end-to-end encrypted/);
   await exerciseAchievements(request, 'North America');
   await exerciseRecruitment(request, db);
   await exerciseMessages(request);

@@ -21,7 +21,9 @@ create a single-use recovery code in account settings and store it safely
 before they lose access. A reset consumes the code and signs out all sessions.
 There is no email recovery or email verification; an account without a saved
 code cannot be recovered through the site. Signed-in users can permanently delete their
-account and associated application data from the footer. For a public deployment, use HTTPS, set
+account and associated application data from the footer. The beta's `/privacy`
+notice describes visibility, messages, deletion and recovery limitations; it is
+not a completed legal or privacy review. For a public deployment, use HTTPS, set
 `SECURE_COOKIES=1`, configure `PUBLIC_ORIGIN` to the exact HTTPS origin,
 back up the database, and provide appropriate operational security, abuse
 prevention, privacy and account-recovery procedures. The built-in in-memory

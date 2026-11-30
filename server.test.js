@@ -39,6 +39,20 @@ test('community guidelines are public and linked', async t => {
   assert.match(body, /href="\/guidelines">Community guidelines<\/a>/);
 });
 
+test('beta privacy notice is public and linked', async t => {
+  const db = openDatabase(':memory:');
+  const server = http.createServer(createApp(db));
+  await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
+  t.after(() => { server.close(); db.close(); });
+  const origin = `http://127.0.0.1:${server.address().port}`;
+  const page = await fetch(origin + '/privacy');
+  assert.equal(page.status, 200);
+  const body = await page.text();
+  assert.match(body, /not end-to-end encrypted/);
+  assert.match(body, /point-in-time recovery/);
+  assert.match(body, /href="\/privacy">Privacy notice<\/a>/);
+});
+
 test('unverified art is not served and credits are public', async t => {
   const db = openDatabase(':memory:');
   const server = http.createServer(createApp(db));
