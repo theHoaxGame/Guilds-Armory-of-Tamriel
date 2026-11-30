@@ -265,7 +265,8 @@ function createApp(db, config = {}) {
           ['/assets/eso/ESO_2025KeyArt.jpg', ['image/jpeg', 'ESO_2025KeyArt.jpg']],
           ['/assets/eso/StoneTexture_BG.jpg', ['image/jpeg', 'StoneTexture_BG.jpg']],
           ['/assets/eso/ESO_Primary_Wordmark.png', ['image/png', 'ESO_Primary_Wordmark.png']],
-          ['/assets/eso/ESO_lockup_darkbg.png', ['image/png', 'ESO_lockup_darkbg.png']]
+          ['/assets/eso/ESO_lockup_darkbg.png', ['image/png', 'ESO_lockup_darkbg.png']],
+          ['/assets/eso/ESO_Community_Group.png', ['image/png', 'ESO_Community_Group.png']]
         ]);
         const asset = assets.get(p);
         if (!asset) return send(res, 404, notice('Asset not found.'), session);
@@ -279,7 +280,7 @@ function createApp(db, config = {}) {
         return send(res, 200, `<article class="guidelines panel">${renderGuidelines(markdown)}</article>`, session);
       }
       if (req.method === 'GET' && p === '/art-credits') {
-        return send(res, 200, `<article class="guidelines panel">${pageTitle('CREATOR RESOURCES', 'Art and visual credits', 'Official ESO artwork used with attribution and without claiming endorsement.')}<div class="asset-preview"><img src="/assets/eso/ESO_2025KeyArt.jpg" alt="The Elder Scrolls Online 2025 key art"><p>ESO 2025 key art - official Creator Resources asset.</p></div><h3>Permitted use</h3><p>This project uses the supplied 2025 ESO Creator Resources key art, stone texture and approved ESO wordmark assets solely for an unofficial fan community presentation.</p><p>ESO, ZeniMax Online Studios, Bethesda and their logos and artwork are third-party trademarks and copyrighted properties. Tamriel Armory and Tamriel Guilds are independent projects and are not affiliated with or endorsed by ZeniMax or Bethesda.</p><h3>Included assets</h3><ul><li>ESO 2025 key art</li><li>Stone texture background</li><li>ESO primary wordmark</li><li>ESO dark-background lockup</li></ul><p class="muted">Brand-lockup and key-art use remains subject to the included 2025 ESO Brand Guide and applicable ESO terms.</p></article>`, session);
+        return send(res, 200, `<article class="guidelines panel">${pageTitle('CREATOR RESOURCES', 'Art and visual credits', 'Official ESO artwork used with attribution and without claiming endorsement.')}<div class="asset-preview"><img src="/assets/eso/ESO_2025KeyArt.jpg" alt="The Elder Scrolls Online 2025 key art"><p>ESO 2025 key art - official Creator Resources asset.</p></div><div class="asset-preview community-art-preview"><img src="/assets/eso/ESO_Community_Group.png" alt="Elder Scrolls Online community group artwork"><p>ESO community group artwork - official community visual supplied for the guild and community direction.</p></div><h3>Permitted use</h3><p>This project uses the supplied 2025 ESO Creator Resources key art, stone texture, approved ESO wordmark assets and official ESO community artwork solely for an unofficial fan community presentation.</p><p>ESO, ZeniMax Online Studios, Bethesda and their logos and artwork are third-party trademarks and copyrighted properties. Tamriel Armory and Tamriel Guilds are independent projects and are not affiliated with or endorsed by ZeniMax or Bethesda.</p><h3>Included assets</h3><ul><li>ESO 2025 key art</li><li>ESO community group artwork</li><li>Stone texture background</li><li>ESO primary wordmark</li><li>ESO dark-background lockup</li></ul><p class="muted">Brand-lockup and key-art use remains subject to the included 2025 ESO Brand Guide and applicable ESO terms.</p></article>`, session);
       }
       if (req.method === 'GET' && p === '/characters') {
         const values = ['q', 'platform', 'region', 'alliance', 'class', 'race'].map(k => (url.searchParams.get(k) || '').trim().slice(0, 120));

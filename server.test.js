@@ -51,6 +51,9 @@ test('official art routes are allowlisted and credits are public', async t => {
   const keyArt = await fetch(origin + '/assets/eso/ESO_2025KeyArt.jpg');
   assert.equal(keyArt.status, 200);
   assert.equal(keyArt.headers.get('content-type'), 'image/jpeg');
+  const communityArt = await fetch(origin + '/assets/eso/ESO_Community_Group.png');
+  assert.equal(communityArt.status, 200);
+  assert.equal(communityArt.headers.get('content-type'), 'image/png');
   assert.equal((await fetch(origin + '/assets/eso/SECRET.txt')).status, 404);
 });
 

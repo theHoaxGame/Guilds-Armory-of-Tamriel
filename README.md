@@ -69,6 +69,7 @@ The `public/eso` directory contains a selected set of assets supplied by the
 ESO Community creator-resources package:
 
 - ESO 2025 key art
+- ESO community group artwork
 - ESO stone texture background
 - ESO primary wordmark
 - ESO dark-background lockup

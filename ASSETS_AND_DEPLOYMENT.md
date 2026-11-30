@@ -14,6 +14,7 @@ The 2025 ESO Creator Resources package provided directly to the project is
 stored under `public/eso`:
 
 - `ESO_2025KeyArt.jpg`: homepage atmosphere and art-credit preview.
+- `ESO_Community_Group.png`: guild/community atmosphere and art-credit preview.
 - `StoneTexture_BG.jpg`: subtle dark background texture.
 - `ESO_Primary_Wordmark.png`: approved wordmark asset.
 - `ESO_lockup_darkbg.png`: official lockup for approved attribution contexts.
