@@ -330,7 +330,7 @@ const trialProgressGroups = [
     ['blackrose-prison', 'Blackrose Prison', [null, null, null, 'Unchained', 'No-death']],
     ['maelstrom-arena', 'Maelstrom Arena', [null, null, null, null, 'No-death']],
     ['vateshran-hollows', 'Vateshran Hollows', [null, null, null, 'Spirit Slayer', 'No-death']]
-  ], [0, 1, 2, 3, 4, 5]],
+  ], [0, 4, 5]],
   ['Dungeons', [
     ['fang-lair', 'Fang Lair', [null, null, null, 'Leave No Bone Unbroken']],
     ['scalecaller-peak', 'Scalecaller Peak', [null, null, null, 'Mountain God']],
@@ -367,7 +367,7 @@ const trialProgressKeys = new Set(trialProgressGroups.flatMap(([, rows, columns]
   columns.filter(index => ['Veteran', ...details][index]).map(index => `${id}:${index}`))));
 function trialProgressHtml(characterId, progress, editable, session) {
   const completed = new Set(progress ? JSON.parse(progress.completed) : []);
-  const tables = trialProgressGroups.map(([group, rows, columns]) => `<div class="progress-table-wrap"><table class="progress-table${group === 'Dungeons' ? ' progress-table-dungeons' : ''}">
+  const tables = trialProgressGroups.map(([group, rows, columns]) => `<div class="progress-table-wrap"><table class="progress-table${group === 'Dungeons' ? ' progress-table-dungeons' : group === 'Arenas' ? ' progress-table-arenas' : ''}">
     <caption>${group}</caption><thead><tr><th scope="col">${group === 'Dungeons' ? 'Dungeon' : 'Activity'}</th>${columns.map(index => `<th scope="col">${group === 'Dungeons' ? 'Dungeon trifectas' : trialProgressColumns[index]}</th>`).join('')}</tr></thead>
     <tbody>${rows.map(([id, name, details]) => `<tr><th scope="row">${esc(name)}</th>${columns.map(index => {
       const label = ['Veteran', ...details][index];

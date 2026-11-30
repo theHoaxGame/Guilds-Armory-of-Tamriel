@@ -48,9 +48,13 @@ async function exerciseAchievements(request, region, db) {
   const trialsTable = ownPage.text.split('<caption>Trials</caption>')[1].split('</table>')[0];
   const arenasTable = ownPage.text.split('<caption>Arenas</caption>')[1].split('</table>')[0];
   assert.match(trialsTable, /<th scope="col">Trifecta<\/th>/);
+  assert.match(trialsTable, /<th scope="col">Partial HM 1<\/th>/);
+  assert.match(trialsTable, /<th scope="col">Partial HM 2<\/th>/);
+  assert.match(trialsTable, /<th scope="col">Hard mode<\/th>/);
   assert.doesNotMatch(trialsTable, /<th scope="col">No-death<\/th>/);
   assert.match(arenasTable, /<th scope="col">No-death<\/th>/);
   assert.match(arenasTable, /<th scope="col">Trifecta<\/th>/);
+  assert.doesNotMatch(arenasTable, /<th scope="col">(?:Partial HM 1|Partial HM 2|Hard mode)<\/th>/);
   for (const id of ['blackrose-prison', 'maelstrom-arena', 'vateshran-hollows']) assert.match(arenasTable, new RegExp(`value="${id}:5"`));
   assert.match(arenasTable, /value="blackrose-prison:4"[^>]* checked/);
   assert.match(arenasTable, /value="vateshran-hollows:4"[^>]* checked/);
