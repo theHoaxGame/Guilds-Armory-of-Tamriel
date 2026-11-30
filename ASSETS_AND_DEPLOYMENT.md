@@ -138,6 +138,9 @@ Required:
 - A persistent volume or managed SQLite-compatible backup location.
 - Container registry or a provider that builds from the repository.
 - Environment variables from `.env.example`.
+- A securely backed-up, persistent Pages `TWO_FACTOR_KEY` secret (32 random
+  bytes, hexadecimal) for authenticator enrollment. Do not overwrite or delete
+  it: rotation is not implemented and users would need their recovery codes.
 - Daily database backup and restore testing.
 - Monitoring and uptime checks for `/health`.
 - Error monitoring.

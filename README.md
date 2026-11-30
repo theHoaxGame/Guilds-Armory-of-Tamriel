@@ -18,7 +18,10 @@ Run `node --test` for the automated tests.
 
 Accounts are local to this application, not ESO accounts. Signed-in users can
 create a single-use recovery code in account settings and store it safely
-before they lose access. A reset consumes the code and signs out all sessions.
+before they lose access. When configured, optional authenticator-app two-factor
+authentication requires a saved recovery code and a manually entered time-based key. A reset
+consumes the recovery code, disables two-factor authentication and signs out
+all sessions. Anyone holding that code can reset the account; store it securely.
 There is no email recovery or email verification; an account without a saved
 code cannot be recovered through the site. Signed-in users can permanently delete their
 account and associated application data from the footer. The beta's `/privacy`
@@ -30,8 +33,18 @@ prevention, privacy and account-recovery procedures. The built-in in-memory
 login rate limiter in the local server is not a distributed production abuse
 control. The Pages Worker uses a D1-backed per-IP fixed-window limit on login
 and registration; it does not prevent distributed attacks, and accounts do not
-yet have email verification or multifactor authentication. Hashed
+yet have email verification. Authenticator attempts also have a per-account
+limit and accepted codes cannot be reused. Hashed
 time-window/IP buckets are stored temporarily for throttling.
+
+Two-factor setup requires `TWO_FACTOR_KEY`: a persistent, secret 32-byte random
+key encoded as 64 hexadecimal characters. Configure it as a Cloudflare Pages
+production secret or an environment variable for the local server. Back it up
+securely outside the repository. Never replace or delete it while accounts have
+two-factor enabled: existing authenticator secrets would become unreadable.
+Key rotation is not yet implemented; affected users would need their saved
+recovery codes to regain access if the key is lost. Without a configured key,
+enrollment is unavailable. No QR code is provided.
 
 ## Data and scope
 

@@ -245,6 +245,7 @@ function openDatabase(filename) {
     try { db.exec(fs.readFileSync(path.join(__dirname, 'migrations', '0016_content_moderation.sql'), 'utf8')); db.exec('COMMIT'); }
     catch (error) { db.exec('ROLLBACK'); throw error; }
   }
+  db.exec(fs.readFileSync(path.join(__dirname, 'migrations', '0017_two_factor.sql'), 'utf8'));
   return db;
 }
 
@@ -258,6 +259,61 @@ function verifyPassword(password, stored) {
   return crypto.timingSafeEqual(crypto.scryptSync(password, salt, 64), Buffer.from(digest, 'hex'));
 }
 function digest(value) { return crypto.createHash('sha256').update(value).digest('hex'); }
+function hexBytes(hex) {
+  if (!/^(?:[a-f0-9]{2})+$/i.test(hex)) throw new Error('Invalid two-factor encryption data.');
+  return Uint8Array.from(hex.match(/../g), part => parseInt(part, 16));
+}
+function bytesHex(bytes) { return Array.from(bytes, b => b.toString(16).padStart(2, '0')).join(''); }
+async function twoFactorKey(value) {
+  if (!/^[a-f0-9]{64}$/i.test(value || '')) throw new Error('Two-factor encryption key is not configured.');
+  return crypto.subtle.importKey('raw', hexBytes(value), 'AES-GCM', false, ['encrypt', 'decrypt']);
+}
+async function encryptTwoFactor(secret, userId, keyValue) {
+  const iv = crypto.getRandomValues(new Uint8Array(12));
+  const encrypted = await crypto.subtle.encrypt({ name: 'AES-GCM', iv, additionalData: new TextEncoder().encode(userId) }, await twoFactorKey(keyValue), secret);
+  return `${bytesHex(iv)}:${bytesHex(new Uint8Array(encrypted))}`;
+}
+async function decryptTwoFactor(value, userId, keyValue) {
+  const [iv, encrypted, extra] = value.split(':');
+  if (!iv || !encrypted || extra) throw new Error('Invalid two-factor encryption data.');
+  const plaintext = await crypto.subtle.decrypt({ name: 'AES-GCM', iv: hexBytes(iv), additionalData: new TextEncoder().encode(userId) }, await twoFactorKey(keyValue), hexBytes(encrypted));
+  return new Uint8Array(plaintext);
+}
+function base32(bytes) {
+  const alphabet = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ234567';
+  let buffer = 0, bits = 0, result = '';
+  for (const byte of bytes) {
+    buffer = (buffer << 8) | byte; bits += 8;
+    while (bits >= 5) { bits -= 5; result += alphabet[(buffer >>> bits) & 31]; }
+  }
+  if (bits) result += alphabet[(buffer << (5 - bits)) & 31];
+  return result;
+}
+async function twoFactorCounter(secret, code, now = Date.now()) {
+  if (!/^\d{6}$/.test(code)) return null;
+  const key = await crypto.subtle.importKey('raw', secret, { name: 'HMAC', hash: 'SHA-1' }, false, ['sign']);
+  const current = Math.floor(now / 30000);
+  for (const counter of [current, current - 1, current + 1]) {
+    const data = new Uint8Array(8);
+    new DataView(data.buffer).setBigUint64(0, BigInt(counter), false);
+    const hash = new Uint8Array(await crypto.subtle.sign('HMAC', key, data));
+    const offset = hash[hash.length - 1] & 15;
+    const value = ((hash[offset] & 127) * 16777216 + hash[offset + 1] * 65536 + hash[offset + 2] * 256 + hash[offset + 3]) % 1000000;
+    const expected = String(value).padStart(6, '0');
+    let difference = 0;
+    for (let i = 0; i < 6; i++) difference |= code.charCodeAt(i) ^ expected.charCodeAt(i);
+    if (!difference) return counter;
+  }
+  return null;
+}
+function twoFactorPage(session, enabled) {
+  return `${pageTitle('ACCOUNT SECURITY', 'Two-factor authentication.', enabled ? 'Authenticator protection is enabled.' : 'Add an authenticator app to your account.')}
+    <div class="panel"><p>Use a time-based authenticator app. Save a recovery code first; losing both your authenticator and recovery code means you cannot sign in.</p>
+    ${enabled
+      ? `<form method="post" action="/account/two-factor/disable" class="form-grid">${csrf(session)}${field('password', 'Current password', '', { type: 'password', required: true, max: 128 })}${field('code', 'Authenticator code', '', { required: true, max: 6 })}<button class="button">Disable two-factor authentication</button></form>`
+      : `<form method="post" action="/account/two-factor/setup" class="form-grid">${csrf(session)}${field('password', 'Current password', '', { type: 'password', required: true, max: 128 })}<button class="button">Set up authenticator</button></form>`}
+    <p><a href="/account/recovery">Manage recovery code</a></p></div>`;
+}
 function esc(value) { return String(value ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]); }
 function field(name, label, value = '', opts = {}) {
   return `<label>${esc(label)}${opts.textarea
@@ -340,7 +396,7 @@ function privacyNotice() {
   return `<article class="guidelines panel">${pageTitle('YOUR COMMUNITY', 'Beta privacy notice', 'How this beta handles information you choose to share.')}
     <h3>Information you provide</h3><p>We store account credentials as password hashes and store the profile, guild, Discord community, event, group, application, message, bookmark and report information you submit. Do not use your ESO password or share sensitive personal information.</p>
     <h3>Visibility</h3><p>Published profiles and listings are public; their content can be copied by others. Private character and guild profiles are available to their owners. Applications and messages are stored on the server, not end-to-end encrypted. Authorized reviewers can see reported messages or content snapshots and the report reason. Your saved guilds are private. Authorized staff can place listing holds; the owner sees the hold reason. Hold and release records are retained until the listing owner's account is deleted.</p>
-    <h3>Hosting and security</h3><p>The beta is hosted by Cloudflare, which processes requests and may collect technical information under its own policies. The site uses a seven-day session cookie for sign-in and stores security and abuse-prevention records. External links lead to independently operated services.</p>
+    <h3>Hosting and security</h3><p>The beta is hosted by Cloudflare, which processes requests and may collect technical information under its own policies. The site uses a seven-day session cookie for sign-in and stores security and abuse-prevention records. Authenticator secrets are encrypted using a deployment-held key. External links lead to independently operated services.</p>
     <h3>Deletion and recovery</h3><p>Signed-in users can delete their account using the footer link. This deletes associated site records, including messages sent and received and reports involving the account, from the active database. Cloudflare point-in-time recovery may retain earlier database states for a limited period, and public content may have been copied elsewhere. Restoring a backup can reintroduce deleted records and requires operator reconciliation.</p>
     <h3>Beta limitations</h3><p>Review and response to reports are not guaranteed. A support contact, formal retention schedule, and complete privacy and legal review have not yet been established. Avoid sharing information you would not want stored on the site.</p></article>`;
 }
@@ -559,6 +615,7 @@ function createApp(db, config = {}) {
   const dummyHash = hashPassword(crypto.randomBytes(32).toString('hex'));
   const secure = config.secureCookies || false;
   const origin = config.publicOrigin || null;
+  const mfaKey = config.twoFactorKey || process.env.TWO_FACTOR_KEY;
   if (origin && new URL(origin).origin !== origin) throw new Error('PUBLIC_ORIGIN must be an exact origin without a trailing slash.');
   function sessionFor(req) {
     const cookie = (req.headers.cookie || '').split(';').map(x => x.trim()).find(x => x.startsWith('armory_session='));
@@ -586,6 +643,27 @@ function createApp(db, config = {}) {
     db.prepare('DELETE FROM sessions WHERE expires <= ?').run(Date.now());
     db.prepare('INSERT INTO sessions VALUES (?, ?, ?, ?)').run(digest(token), userId, crypto.randomBytes(32).toString('hex'), Date.now() + sessionAge * 1000);
     return cookie(token, sessionAge);
+  }
+  function twoFactorAttempt(userId) {
+    const window = Math.floor(Date.now() / 900000);
+    const attempt = db.prepare(`INSERT INTO two_factor_attempts (user_id, window, attempts) VALUES (?, ?, 1)
+      ON CONFLICT(user_id) DO UPDATE SET window=excluded.window, attempts=CASE WHEN window=excluded.window THEN attempts+1 ELSE 1 END
+      WHERE window!=excluded.window OR attempts<6`).run(userId, window);
+    return !!attempt.changes;
+  }
+  async function consumeTwoFactor(user, code, session) {
+    if (!twoFactorAttempt(user.id)) return null;
+    const factor = db.prepare('SELECT * FROM user_two_factor WHERE user_id=? AND enabled=1').get(user.id);
+    if (!factor) return null;
+    const counter = await twoFactorCounter(await decryptTwoFactor(factor.secret, user.id, mfaKey), code);
+    if (counter === null) return null;
+    const result = db.prepare(`UPDATE user_two_factor SET last_counter=? WHERE user_id=? AND enabled=1 AND secret=? AND last_counter<?
+      AND EXISTS (SELECT 1 FROM users WHERE id=? AND password_hash=?)
+      AND (? IS NULL OR EXISTS (SELECT 1 FROM sessions WHERE user_id=? AND csrf=? AND expires>?))`)
+      .run(counter, user.id, factor.secret, counter, user.id, user.password_hash, session?.csrf || null, user.id, session?.csrf || null, Date.now());
+    if (!result.changes) return null;
+    db.prepare('DELETE FROM two_factor_attempts WHERE user_id=?').run(user.id);
+    return { counter, secret: factor.secret };
   }
   function character(id, session) {
     const c = db.prepare('SELECT characters.*, users.discord FROM characters JOIN users ON users.id = characters.owner_id WHERE characters.id = ?').get(id);
@@ -693,7 +771,12 @@ function createApp(db, config = {}) {
       if (req.method === 'GET' && p === '/account/delete' && session) {
         return send(res, 200, `${pageTitle('ACCOUNT', 'Delete your account?', 'This cannot be undone.')}<div class="panel"><p>This permanently deletes your account, sessions, characters, builds, equipment, achievements, crafting and collection showcases, guild bookmarks, guild listings, Discord communities, groups, events, registrations and applications. Applications and registrations submitted to your guilds, groups and events will also be deleted. Messages you sent or received will be deleted, including from other users' inboxes; reports involving your account will also be deleted.</p><form method="post" action="/account/delete" class="form-grid">${csrf(session)}${field('confirmation', 'Type DELETE to confirm', '', { required: true })}<div class="actions"><button class="button">Permanently delete account</button><a class="button secondary" href="/dashboard">Cancel</a></div></form></div>`, session);
       }
-      if (req.method === 'GET' && p === '/account' && session) return send(res, 200, `${pageTitle('ACCOUNT', 'Account settings.', 'Choose what you share on your character profiles.')}<form class="panel form-grid" method="post" action="/account">${csrf(session)}${field('discord', 'Public Discord name (optional)', session.discord)}<p class="muted full">Displayed on all your public character profiles. Leave blank to hide it. Private profiles remain private.</p><button class="button">Save settings</button></form><p><a href="/account/recovery">Manage recovery code</a></p>`, session);
+      if (req.method === 'GET' && p === '/account' && session) return send(res, 200, `${pageTitle('ACCOUNT', 'Account settings.', 'Choose what you share on your character profiles.')}<form class="panel form-grid" method="post" action="/account">${csrf(session)}${field('discord', 'Public Discord name (optional)', session.discord)}<p class="muted full">Displayed on all your public character profiles. Leave blank to hide it. Private profiles remain private.</p><button class="button">Save settings</button></form><p><a href="/account/recovery">Manage recovery code</a> · <a href="/account/two-factor">Two-factor authentication</a></p>`, session);
+      if (req.method === 'GET' && p === '/account/two-factor') {
+        if (!session) return send(res, 401, notice('Please sign in first.'), session);
+        const enabled = db.prepare('SELECT enabled FROM user_two_factor WHERE user_id=?').get(session.id)?.enabled;
+        return send(res, 200, twoFactorPage(session, enabled), session);
+      }
       if (req.method === 'GET' && p === '/recruitment' && session) {
         const applications = db.prepare(`SELECT a.*, g.name AS guild_name, u.username FROM guild_applications a
           JOIN guilds g ON g.id = a.guild_id JOIN users u ON u.id = a.applicant_id
@@ -817,12 +900,13 @@ function createApp(db, config = {}) {
       }
       if (req.method === 'GET' && (p === '/login' || p === '/register')) {
         const register = p === '/register';
-        return send(res, 200, `${pageTitle('YOUR ARMORY', register ? 'Begin your story.' : 'Welcome back.', register ? 'Create a local Tamriel Armory account.' : 'Sign in to manage your characters.')}<form method="post" class="panel auth-form" action="${p}">${field('username', 'Username', '', { required: true, max: 40 })}${field('password', 'Password', '', { type: 'password', required: true, max: 128 })}${register ? '<p class="muted">Use at least 12 characters. Do not use your ESO password. Set up a recovery code after registering.</p>' : ''}<button class="button">${register ? 'Create account' : 'Sign in'}</button><p>${register ? 'Already have an account? <a href="/login">Sign in</a>' : 'New here? <a href="/register">Create an account</a> · <a href="/recover">Recover account</a>'}</p></form>`, session);
+        return send(res, 200, `${pageTitle('YOUR ARMORY', register ? 'Begin your story.' : 'Welcome back.', register ? 'Create a local Tamriel Armory account.' : 'Sign in to manage your characters.')}<form method="post" class="panel auth-form" action="${p}">${field('username', 'Username', '', { required: true, max: 40 })}${field('password', 'Password', '', { type: 'password', required: true, max: 128 })}${register ? '<p class="muted">Use at least 12 characters. Do not use your ESO password. Set up a recovery code after registering.</p>' : field('code', 'Authenticator code (if enabled)', '', { max: 6 })}<button class="button">${register ? 'Create account' : 'Sign in'}</button><p>${register ? 'Already have an account? <a href="/login">Sign in</a>' : 'New here? <a href="/register">Create an account</a> · <a href="/recover">Recover account</a>'}</p></form>`, session);
       }
       if (req.method === 'GET' && p === '/recover') return send(res, 200, `${pageTitle('ACCOUNT RECOVERY', 'Recover your account.', 'Use a recovery code you saved earlier. There is no email recovery.')}<form method="post" action="/recover" class="panel auth-form">${field('username', 'Website username', '', { required: true, max: 40 })}${field('code', 'Recovery code', '', { type: 'password', required: true, max: 64 })}${field('password', 'New password', '', { type: 'password', required: true, max: 128 })}<p>Use at least 12 characters. A successful reset signs out all sessions and consumes the code.</p><button class="button">Reset password</button></form>`, session);
       if (req.method === 'GET' && p === '/account/recovery') {
         if (!session) return send(res, 401, notice('Please sign in first.'), session);
-        return send(res, 200, `${pageTitle('ACCOUNT RECOVERY', 'Create a recovery code.', 'Keep the code in a password manager or another safe place.')}<form method="post" action="/account/recovery" class="panel auth-form">${csrf(session)}${field('password', 'Current password', '', { type: 'password', required: true, max: 128 })}<p>Creating a new code replaces any previous code. It is shown only once; anyone holding it can reset your password. Without a saved code, account recovery is unavailable.</p><button class="button">Create recovery code</button></form>`, session);
+        const enabled = db.prepare('SELECT enabled FROM user_two_factor WHERE user_id=?').get(session.id)?.enabled;
+        return send(res, 200, `${pageTitle('ACCOUNT RECOVERY', 'Create a recovery code.', 'Keep the code in a password manager or another safe place.')}<form method="post" action="/account/recovery" class="panel auth-form">${csrf(session)}${field('password', 'Current password', '', { type: 'password', required: true, max: 128 })}${enabled ? field('code', 'Authenticator code', '', { required: true, max: 6 }) : ''}<p>Creating a new code replaces any previous code. It is shown only once; anyone holding it can reset your password and disable two-factor authentication. Without a saved code, account recovery is unavailable.</p><button class="button">Create recovery code</button></form>`, session);
       }
       if (req.method === 'GET' && p === '/admin') {
         if (!session?.can_manage_users) return send(res, 404, notice('Page not found.'), session);
@@ -934,7 +1018,7 @@ function createApp(db, config = {}) {
         if (req.headers.origin && req.headers.origin !== expectedOrigin && req.headers.origin !== `https://${req.headers.host}` && req.headers.origin !== `http://${req.headers.host}`) return send(res, 403, notice('Invalid request origin.'), session);
         if (req.headers['content-type']?.split(';')[0] !== 'application/x-www-form-urlencoded') return send(res, 415, notice('Unsupported request.'), session);
         const data = await readBody(req);
-        if (['/register', '/login', '/recover', '/account/recovery', '/admin/access'].includes(p) || p.startsWith('/moderation/holds/')) {
+        if (['/register', '/login', '/recover', '/account/recovery', '/admin/access'].includes(p) || p.startsWith('/moderation/holds/') || p.startsWith('/account/two-factor/')) {
           const key = req.socket.remoteAddress || 'unknown', now = Date.now();
           const recent = (attempts.get(key) || []).filter(t => t > now - 15 * 60 * 1000);
           if (recent.length >= 20) return send(res, 429, notice('Too many attempts. Try again later.'), session);
@@ -952,7 +1036,17 @@ function createApp(db, config = {}) {
           const user = db.prepare('SELECT * FROM users WHERE username = ?').get(username);
           const validPassword = verifyPassword(password, user ? user.password_hash : dummyHash);
           if (!user || !validPassword) throw new Error('Invalid username or password.');
-          return redirect(res, '/dashboard', newSession(user.id));
+          const factor = db.prepare('SELECT enabled FROM user_two_factor WHERE user_id=?').get(user.id);
+          const proof = factor?.enabled ? await consumeTwoFactor(user, (data.get('code') || '').trim(), null) : null;
+          if (factor?.enabled && !proof) throw new Error('Invalid username, password or authenticator code.');
+          const token = crypto.randomBytes(32).toString('hex');
+          const inserted = db.prepare(`INSERT INTO sessions (token_hash, user_id, csrf, expires)
+            SELECT ?, id, ?, ? FROM users WHERE id=? AND password_hash=?
+            AND ((? IS NULL AND NOT EXISTS (SELECT 1 FROM user_two_factor WHERE user_id=users.id AND enabled=1))
+              OR (? IS NOT NULL AND EXISTS (SELECT 1 FROM user_two_factor WHERE user_id=users.id AND enabled=1 AND secret=? AND last_counter=?)))`)
+            .run(digest(token), crypto.randomBytes(32).toString('hex'), Date.now() + sessionAge * 1000, user.id, user.password_hash, proof?.secret || null, proof?.secret || null, proof?.secret || null, proof?.counter ?? null);
+          if (!inserted.changes) throw new Error('Invalid username, password or authenticator code.');
+          return redirect(res, '/dashboard', cookie(token, sessionAge));
         }
         if (p === '/recover') {
           const username = requireText(data, 'username', 40), code = requireText(data, 'code', 64), password = passwordInput(data);
@@ -966,15 +1060,58 @@ function createApp(db, config = {}) {
               WHERE token_hash=? AND user_id=(SELECT id FROM users WHERE username=?))`).run(newHash, tokenHash, username);
             if (result.changes) {
               db.prepare('DELETE FROM sessions WHERE user_id=(SELECT user_id FROM recovery_codes WHERE token_hash=?)').run(tokenHash);
+              db.prepare('DELETE FROM user_two_factor WHERE user_id=(SELECT user_id FROM recovery_codes WHERE token_hash=?)').run(tokenHash);
               db.prepare('DELETE FROM recovery_codes WHERE token_hash=?').run(tokenHash);
             }
             db.exec('COMMIT');
           } catch (error) { db.exec('ROLLBACK'); throw error; }
           if (!result.changes) return send(res, 400, notice('Invalid username or recovery code.'), session);
-          return send(res, 200, `${notice('Password reset. All sessions were signed out and this code was consumed. Sign in and create a new recovery code.')}<p><a href="/login">Sign in</a></p>`, null);
+          return send(res, 200, `${notice('Password reset. All sessions were signed out, two-factor authentication was disabled, and this code was consumed. Sign in and create a new recovery code.')}<p><a href="/login">Sign in</a></p>`, null);
         }
         if (!session) return send(res, 401, notice('Please sign in first.'), session);
         if (data.get('csrf') !== session.csrf) return send(res, 403, notice('Invalid request token.'), session);
+        if (p === '/account/two-factor/setup') {
+          if (!/^[a-f0-9]{64}$/i.test(mfaKey || '')) return send(res, 503, notice('Two-factor authentication is not configured.'), session);
+          const user = db.prepare('SELECT password_hash FROM users WHERE id=?').get(session.id);
+          if (!user || !verifyPassword(passwordInput(data), user.password_hash)) return send(res, 400, notice('Invalid password.'), session);
+          if (!db.prepare('SELECT 1 FROM recovery_codes WHERE user_id=?').get(session.id)) return send(res, 400, notice('Create a recovery code first.'), session);
+          const secret = crypto.getRandomValues(new Uint8Array(20));
+          const encrypted = await encryptTwoFactor(secret, session.id, mfaKey);
+          const result = db.prepare(`INSERT INTO user_two_factor (user_id,secret,pending_csrf,pending_until)
+            SELECT id,?,?,? FROM users WHERE id=? AND password_hash=? AND EXISTS (SELECT 1 FROM sessions WHERE user_id=? AND csrf=? AND expires>?)
+              AND EXISTS (SELECT 1 FROM recovery_codes WHERE user_id=users.id)
+            ON CONFLICT(user_id) DO UPDATE SET secret=excluded.secret,pending_csrf=excluded.pending_csrf,pending_until=excluded.pending_until,last_counter=-1
+            WHERE user_two_factor.enabled=0`).run(encrypted, session.csrf, Date.now() + 600000, session.id, user.password_hash, session.id, session.csrf, Date.now());
+          if (!result.changes) return send(res, 403, notice('Setup unavailable. Two-factor authentication may already be enabled.'), session);
+          return send(res, 200, `${pageTitle('ACCOUNT SECURITY', 'Add your authenticator.', 'Enter this key manually in your authenticator app.')}<div class="panel"><p>Key: <code>${base32(secret)}</code></p><p>Choose time-based, six digits, 30 seconds. This key is shown only now and expires in 10 minutes if not confirmed. Keep it secret.</p><form method="post" action="/account/two-factor/confirm" class="form-grid">${csrf(session)}${field('code', 'Authenticator code', '', { required: true, max: 6 })}<button class="button">Confirm and enable</button></form></div>`, session);
+        }
+        if (p === '/account/two-factor/confirm') {
+          if (!twoFactorAttempt(session.id)) return send(res, 429, notice('Too many authenticator attempts. Try later.'), session);
+          const pending = db.prepare('SELECT * FROM user_two_factor WHERE user_id=? AND enabled=0 AND pending_csrf=? AND pending_until>?').get(session.id, session.csrf, Date.now());
+          if (!pending) return send(res, 400, notice('Setup expired or unavailable.'), session);
+          const counter = await twoFactorCounter(await decryptTwoFactor(pending.secret, session.id, mfaKey), (data.get('code') || '').trim());
+          if (counter === null) return send(res, 400, notice('Invalid authenticator code.'), session);
+          const result = db.prepare(`UPDATE user_two_factor SET enabled=1, pending_csrf=NULL, pending_until=NULL, last_counter=?
+            WHERE user_id=? AND enabled=0 AND secret=? AND pending_csrf=? AND pending_until>?
+            AND EXISTS (SELECT 1 FROM sessions WHERE user_id=? AND csrf=? AND expires>?)
+            AND EXISTS (SELECT 1 FROM recovery_codes WHERE user_id=?)`).run(counter, session.id, pending.secret, session.csrf, Date.now(), session.id, session.csrf, Date.now(), session.id);
+          if (!result.changes) return send(res, 403, notice('Setup expired or unavailable.'), session);
+          db.prepare('DELETE FROM two_factor_attempts WHERE user_id=?').run(session.id);
+          db.prepare('DELETE FROM sessions WHERE user_id=? AND csrf!=?').run(session.id, session.csrf);
+          return send(res, 200, `${notice('Two-factor authentication enabled. Other sessions were signed out. Wait for a new code before signing in again.')}<p><a href="/account/two-factor">Account security</a></p>`, session);
+        }
+        if (p === '/account/two-factor/disable') {
+          const user = db.prepare('SELECT id,password_hash FROM users WHERE id=?').get(session.id);
+          if (!user || !verifyPassword(passwordInput(data), user.password_hash)) return send(res, 400, notice('Invalid password.'), session);
+          const proof = await consumeTwoFactor(user, (data.get('code') || '').trim(), session);
+          if (!proof) return send(res, 400, notice('Invalid or already used authenticator code.'), session);
+          const result = db.prepare(`DELETE FROM user_two_factor WHERE user_id=? AND enabled=1 AND secret=? AND last_counter=?
+            AND EXISTS (SELECT 1 FROM users WHERE id=? AND password_hash=?) AND EXISTS (SELECT 1 FROM sessions WHERE user_id=? AND csrf=? AND expires>?)`)
+            .run(session.id, proof.secret, proof.counter, session.id, user.password_hash, session.id, session.csrf, Date.now());
+          if (!result.changes) return send(res, 403, notice('Two-factor authentication could not be disabled.'), session);
+          db.prepare('DELETE FROM sessions WHERE user_id=? AND csrf!=?').run(session.id, session.csrf);
+          return send(res, 200, notice('Two-factor authentication disabled. Other sessions were signed out.'), session);
+        }
         if (p === '/report') {
           const targetInput = requireText(data, 'target', 2048), reason = requireText(data, 'reason', 1000);
           let target;
@@ -1030,14 +1167,19 @@ function createApp(db, config = {}) {
         }
         if (p === '/account/recovery') {
           const password = passwordInput(data);
-          const user = db.prepare('SELECT password_hash FROM users WHERE id=?').get(session.id);
+          const user = db.prepare('SELECT id,password_hash FROM users WHERE id=?').get(session.id);
           if (!user || !verifyPassword(password, user.password_hash)) return send(res, 400, notice('Invalid password.'), session);
+          const factor = db.prepare('SELECT enabled FROM user_two_factor WHERE user_id=?').get(session.id);
+          const proof = factor?.enabled ? await consumeTwoFactor(user, (data.get('code') || '').trim(), session) : null;
+          if (factor?.enabled && !proof) return send(res, 400, notice('Invalid or already used authenticator code.'), session);
           const code = crypto.randomBytes(32).toString('hex');
           const result = db.prepare(`INSERT INTO recovery_codes (user_id, token_hash, created)
             SELECT id, ?, ? FROM users WHERE id=? AND password_hash=?
             AND EXISTS (SELECT 1 FROM sessions WHERE user_id=? AND csrf=? AND expires>?)
+            AND ((? IS NULL AND NOT EXISTS (SELECT 1 FROM user_two_factor WHERE user_id=users.id AND enabled=1))
+              OR (? IS NOT NULL AND EXISTS (SELECT 1 FROM user_two_factor WHERE user_id=users.id AND enabled=1 AND secret=? AND last_counter=?)))
             ON CONFLICT(user_id) DO UPDATE SET token_hash=excluded.token_hash, created=excluded.created`)
-            .run(digest(code), new Date().toISOString(), session.id, user.password_hash, session.id, session.csrf, Date.now());
+            .run(digest(code), new Date().toISOString(), session.id, user.password_hash, session.id, session.csrf, Date.now(), proof?.secret || null, proof?.secret || null, proof?.secret || null, proof?.counter ?? null);
           if (!result.changes) return send(res, 403, notice('Session or password changed. Sign in again.'), session);
           return send(res, 200, `${pageTitle('ACCOUNT RECOVERY', 'Save your recovery code.', 'It will not be shown again. Keep it secret.')}<div class="panel"><p><code>${esc(code)}</code></p><p>Creating a new code replaces this one. After using it, create another.</p><a href="/account">Return to account settings</a></div>`, session);
         }
