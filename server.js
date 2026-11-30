@@ -491,15 +491,45 @@ const trialProgressGroups = [
     ['blackrose-prison', 'Blackrose Prison', [null, null, null, 'Unchained', 'No-death']],
     ['maelstrom-arena', 'Maelstrom Arena', [null, null, null, null, 'No-death']],
     ['vateshran-hollows', 'Vateshran Hollows', [null, null, null, 'Spirit Slayer', 'No-death']]
-  ], [0, 1, 2, 3, 4, 5]]
+  ], [0, 1, 2, 3, 4, 5]],
+  ['Dungeons', [
+    ['fang-lair', 'Fang Lair', [null, null, null, 'Leave No Bone Unbroken']],
+    ['scalecaller-peak', 'Scalecaller Peak', [null, null, null, 'Mountain God']],
+    ['moon-hunter-keep', 'Moon Hunter Keep', [null, null, null, 'Pure Lunacy']],
+    ['march-of-sacrifices', 'March of Sacrifices', [null, null, null, 'Apex Predator']],
+    ['frostvault', 'Frostvault', [null, null, null, 'Relentless Raider']],
+    ['depths-of-malatar', 'Depths of Malatar', [null, null, null, 'Depths Defier']],
+    ['lair-of-maarselok', 'Lair of Maarselok', [null, null, null, "Nature's Wrath"]],
+    ['moongrave-fane', 'Moongrave Fane', [null, null, null, 'Defanged the Devourer']],
+    ['icereach', 'Icereach', [null, null, null, 'Storm Foe']],
+    ['unhallowed-grave', 'Unhallowed Grave', [null, null, null, "Bonecaller's Bane"]],
+    ['stone-garden', 'Stone Garden', [null, null, null, 'True Genius']],
+    ['castle-thorn', 'Castle Thorn', [null, null, null, 'Bane of Thorns']],
+    ['black-drake-villa', 'Black Drake Villa', [null, null, null, 'Ardent Bibliophile']],
+    ['the-cauldron', 'The Cauldron', [null, null, null, 'Subterranean Smasher']],
+    ['red-petal-bastion', 'Red Petal Bastion', [null, null, null, 'of the Silver Rose']],
+    ['dread-cellar', 'Dread Cellar', [null, null, null, 'the Dreaded']],
+    ['coral-aerie', 'Coral Aerie', [null, null, null, 'Coral Caretaker']],
+    ['shipwrights-regret', "Shipwright's Regret", [null, null, null, 'Privateer']],
+    ['earthen-root-enclave', 'Earthen Root Enclave', [null, null, null, "Invaders' Bane"]],
+    ['graven-deep', 'Graven Deep', [null, null, null, 'Fist of Tava']],
+    ['bal-sunnar', 'Bal Sunnar', [null, null, null, 'Temporal Tempest']],
+    ['scriveners-hall', "Scrivener's Hall", [null, null, null, "Curator's Champion"]],
+    ['oathsworn-pit', 'Oathsworn Pit', [null, null, null, 'Oathsworn']],
+    ['bedlam-veil', 'Bedlam Veil', [null, null, null, "Bedlam's Disciple"]],
+    ['exiled-redoubt', 'Exiled Redoubt', [null, null, null, 'Revenge Breaker']],
+    ['lep-seclusa', 'Lep Seclusa', [null, null, null, 'Sic Semper']],
+    ['naj-caldeesh', 'Naj-Caldeesh', [null, null, null, 'Key to the Stone']],
+    ['black-gem-foundry', 'Black Gem Foundry', [null, null, null, 'Cut Above the Rest']]
+  ], [4]]
 ];
 const trialProgressColumns = ['Veteran', 'Partial HM 1', 'Partial HM 2', 'Hard mode', 'Trifecta', 'No-death'];
 const trialProgressKeys = new Set(trialProgressGroups.flatMap(([, rows, columns]) => rows.flatMap(([id, , details]) =>
   columns.filter(index => ['Veteran', ...details][index]).map(index => `${id}:${index}`))));
 function trialProgressHtml(characterId, progress, editable, session) {
   const completed = new Set(progress ? JSON.parse(progress.completed) : []);
-  const tables = trialProgressGroups.map(([group, rows, columns]) => `<div class="progress-table-wrap"><table class="progress-table">
-    <caption>${group}</caption><thead><tr><th scope="col">Activity</th>${columns.map(index => `<th scope="col">${trialProgressColumns[index]}</th>`).join('')}</tr></thead>
+  const tables = trialProgressGroups.map(([group, rows, columns]) => `<div class="progress-table-wrap"><table class="progress-table${group === 'Dungeons' ? ' progress-table-dungeons' : ''}">
+    <caption>${group}</caption><thead><tr><th scope="col">${group === 'Dungeons' ? 'Dungeon' : 'Activity'}</th>${columns.map(index => `<th scope="col">${group === 'Dungeons' ? 'Dungeon trifectas' : trialProgressColumns[index]}</th>`).join('')}</tr></thead>
     <tbody>${rows.map(([id, name, details]) => `<tr><th scope="row">${esc(name)}</th>${columns.map(index => {
       const label = ['Veteran', ...details][index];
       if (!label) return '<td class="progress-na"><span aria-label="Not applicable">—</span></td>';
@@ -511,7 +541,7 @@ function trialProgressHtml(characterId, progress, editable, session) {
       return `<td>${value}${index > 0 && label !== trialProgressColumns[index] ? `<span class="progress-label">${esc(label)}</span>` : ''}</td>`;
     }).join('')}</tr>`).join('')}</tbody></table></div>`).join('');
   const content = `${tables}${editable ? '<button class="button">Save achievement progress</button>' : ''}`;
-  return `<div class="trial-progress"><h3>Trials &amp; arenas</h3><p class="muted">Self-reported and unverified. Unmarked does not necessarily mean incomplete; achievements may be account-wide. Progress follows this character's privacy setting.</p>${editable ? `<form method="post" action="/characters/${characterId}/achievements/progress">${csrf(session)}<input type="hidden" name="progress_form" value="1">${content}</form>` : content}</div>`;
+  return `<div class="trial-progress"><h3>Trials, arenas &amp; dungeons</h3><p class="muted">Self-reported and unverified. Unmarked does not necessarily mean incomplete; achievements may be account-wide. Progress follows this character's privacy setting.</p>${editable ? `<form method="post" action="/characters/${characterId}/achievements/progress">${csrf(session)}<input type="hidden" name="progress_form" value="1">${content}</form>` : content}</div>`;
 }
 function achievementsHtml(characterId, achievements, progress, editable, session) {
   const base = `/characters/${characterId}/achievements`;

@@ -57,11 +57,48 @@ async function exerciseAchievements(request, region, db) {
   assert.match(arenasTable, /Unchained/);
   assert.match(arenasTable, /Spirit Slayer/);
   assert.doesNotMatch(arenasTable, /value="maelstrom-arena:4"/);
+  const dungeonTable = ownPage.text.split('<caption>Dungeons</caption>')[1].split('</table>')[0];
+  assert.match(dungeonTable, /<th scope="col">Dungeon trifectas<\/th>/);
+  for (const [id, name, achievement] of [
+    ['fang-lair', 'Fang Lair', 'Leave No Bone Unbroken'],
+    ['scalecaller-peak', 'Scalecaller Peak', 'Mountain God'],
+    ['moon-hunter-keep', 'Moon Hunter Keep', 'Pure Lunacy'],
+    ['march-of-sacrifices', 'March of Sacrifices', 'Apex Predator'],
+    ['frostvault', 'Frostvault', 'Relentless Raider'],
+    ['depths-of-malatar', 'Depths of Malatar', 'Depths Defier'],
+    ['lair-of-maarselok', 'Lair of Maarselok', 'Nature&#39;s Wrath'],
+    ['moongrave-fane', 'Moongrave Fane', 'Defanged the Devourer'],
+    ['icereach', 'Icereach', 'Storm Foe'],
+    ['unhallowed-grave', 'Unhallowed Grave', 'Bonecaller&#39;s Bane'],
+    ['stone-garden', 'Stone Garden', 'True Genius'],
+    ['castle-thorn', 'Castle Thorn', 'Bane of Thorns'],
+    ['black-drake-villa', 'Black Drake Villa', 'Ardent Bibliophile'],
+    ['the-cauldron', 'The Cauldron', 'Subterranean Smasher'],
+    ['red-petal-bastion', 'Red Petal Bastion', 'of the Silver Rose'],
+    ['dread-cellar', 'Dread Cellar', 'the Dreaded'],
+    ['coral-aerie', 'Coral Aerie', 'Coral Caretaker'],
+    ['shipwrights-regret', 'Shipwright&#39;s Regret', 'Privateer'],
+    ['earthen-root-enclave', 'Earthen Root Enclave', 'Invaders&#39; Bane'],
+    ['graven-deep', 'Graven Deep', 'Fist of Tava'],
+    ['bal-sunnar', 'Bal Sunnar', 'Temporal Tempest'],
+    ['scriveners-hall', 'Scrivener&#39;s Hall', 'Curator&#39;s Champion'],
+    ['oathsworn-pit', 'Oathsworn Pit', 'Oathsworn'],
+    ['bedlam-veil', 'Bedlam Veil', 'Bedlam&#39;s Disciple'],
+    ['exiled-redoubt', 'Exiled Redoubt', 'Revenge Breaker'],
+    ['lep-seclusa', 'Lep Seclusa', 'Sic Semper'],
+    ['naj-caldeesh', 'Naj-Caldeesh', 'Key to the Stone'],
+    ['black-gem-foundry', 'Black Gem Foundry', 'Cut Above the Rest']
+  ]) {
+    const row = dungeonTable.split(`<th scope="row">${name}</th>`)[1].split('</tr>')[0];
+    assert.match(row, new RegExp(`value="${id}:4"`));
+    assert.ok(row.includes(achievement));
+    assert.doesNotMatch(row, / checked/);
+  }
   const progressPath = `${profile}/achievements/progress`;
   const progress = new URLSearchParams({ csrf: token, progress_form: '1' });
-  for (const key of ['sunspire:1', 'sunspire:3', 'blackrose-prison:4', 'blackrose-prison:5', 'maelstrom-arena:5', 'vateshran-hollows:4', 'vateshran-hollows:5']) progress.append('completed', key);
+  for (const key of ['sunspire:1', 'sunspire:3', 'blackrose-prison:4', 'blackrose-prison:5', 'maelstrom-arena:5', 'vateshran-hollows:4', 'vateshran-hollows:5', 'fang-lair:4', 'scalecaller-peak:4']) progress.append('completed', key);
   assert.equal((await post(progressPath, progress, owner.cookie)).status, 303);
-  assert.deepEqual(JSON.parse(db.prepare('SELECT completed FROM character_trial_progress WHERE character_id=?').get(characterId).completed).filter(key => key.endsWith(':4')), ['blackrose-prison:4', 'vateshran-hollows:4']);
+  assert.deepEqual(JSON.parse(db.prepare('SELECT completed FROM character_trial_progress WHERE character_id=?').get(characterId).completed).filter(key => ['blackrose-prison:4', 'vateshran-hollows:4'].includes(key)), ['blackrose-prison:4', 'vateshran-hollows:4']);
   assert.equal((await post(progressPath, { csrf: otherToken, progress_form: '1', completed: 'sunspire:0' }, other.cookie)).status, 404);
   assert.equal((await post(progressPath, { csrf: 'wrong', progress_form: '1' }, owner.cookie)).status, 403);
   assert.equal((await post(progressPath, { csrf: token, progress_form: '1', completed: 'sunspire:99' }, owner.cookie)).status, 400);
@@ -79,6 +116,8 @@ async function exerciseAchievements(request, region, db) {
   assert.match(savedProgress, /value="vateshran-hollows:5"[^>]* checked/);
   assert.match(savedProgress, /value="blackrose-prison:4"[^>]* checked/);
   assert.match(savedProgress, /value="vateshran-hollows:4"[^>]* checked/);
+  assert.match(savedProgress, /value="fang-lair:4"[^>]* checked/);
+  assert.match(savedProgress, /value="scalecaller-peak:4"[^>]* checked/);
   assert.match(ownPage.text, /&lt;My achievement&gt;/);
   assert.match(ownPage.text, /&lt;script&gt;not executable&lt;\/script&gt;/);
   assert.match(ownPage.text, /Manually entered and unverified/);
@@ -99,7 +138,9 @@ async function exerciseAchievements(request, region, db) {
   const publicPage = await get(profile);
   assert.equal(publicPage.status, 200);
   const publicProgress = publicPage.text.split('<div class="trial-progress">')[1].split('<p class="muted">Manually entered')[0];
-  assert.equal((publicProgress.match(/aria-label="Marked completed">X/g) || []).length, 7);
+  assert.equal((publicProgress.match(/aria-label="Marked completed">X/g) || []).length, 9);
+  const publicDungeonTable = publicProgress.split('<caption>Dungeons</caption>')[1].split('</table>')[0];
+  assert.equal((publicDungeonTable.match(/aria-label="Marked completed">X/g) || []).length, 2);
   assert.doesNotMatch(publicProgress, /type="checkbox"|Save achievement progress/);
   assert.match(publicProgress, /Not marked completed/);
   assert.match(publicProgress, /Not applicable/);

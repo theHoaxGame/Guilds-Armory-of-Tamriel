@@ -74,7 +74,7 @@ the site does not validate it. Entries follow the character's public/private
 setting, and the displayed update time is the website entry time, not an
 in-game completion time. A separate checklist covers the selected trials and
 arenas, including veteran and applicable individual hard modes, trial and arena
-trifectas, and arena no-death. Owners save their own selections; visitors see an X for
+trifectas, arena no-death and selected dungeon trifectas. Owners save their own selections; visitors see an X for
 each marked completion. Blank cells do not establish incompletion, and the
 checklist is self-reported, unverified and follows character privacy. Existing
 manual showcase entries are unaffected. There is no game-data achievement
