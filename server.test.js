@@ -124,6 +124,23 @@ test('database records persist after reopening', t => {
   db.close();
 });
 
+test('legacy local report schema upgrades without losing reports', t => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'tamriel-report-upgrade-'));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const file = path.join(dir, 'armory.sqlite');
+  let db = openDatabase(file);
+  db.prepare('INSERT INTO users (id, username, password_hash) VALUES (?, ?, ?)').run('reporter', 'reporter', 'hash');
+  db.prepare('INSERT INTO users (id, username, password_hash) VALUES (?, ?, ?)').run('subject', 'subject', 'hash');
+  db.exec('DROP TABLE discord_communities; DROP TABLE content_reports;');
+  db.exec(fs.readFileSync(path.join(__dirname, 'migrations', '0011_content_reports.sql'), 'utf8'));
+  db.prepare("INSERT INTO content_reports (id, reporter_id, subject_id, content_type, content_id, title, snapshot, reason, created) VALUES (?, ?, ?, 'guild', ?, ?, ?, ?, ?)").run('report', 'reporter', 'subject', 'guild', 'Title', 'Snapshot', 'Reason', '2026-01-01');
+  db.close();
+  db = openDatabase(file);
+  assert.equal(db.prepare('SELECT snapshot FROM content_reports WHERE id=?').get('report').snapshot, 'Snapshot');
+  db.prepare("INSERT INTO content_reports (id, reporter_id, subject_id, content_type, content_id, title, snapshot, reason, created) VALUES (?, ?, ?, 'discord', ?, ?, ?, ?, ?)").run('new-report', 'reporter', 'subject', 'community', 'Title', 'Invite', 'Reason', '2026-01-01');
+  db.close();
+});
+
 test('accounts, privacy, search, equipment and builds work across requests', async t => {
   const db = openDatabase(':memory:');
   const server = http.createServer(createApp(db));

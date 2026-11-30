@@ -389,6 +389,70 @@ async function exerciseReporting(request, db, region) {
   assert.equal((await get('/moderation', moderator.cookie)).status, 404);
 }
 
+async function exerciseCommunities(request, db) {
+  async function get(url, cookie = '') {
+    const r = await request(url, { headers: { cookie } });
+    return { status: r.status, text: await r.text() };
+  }
+  async function post(url, data, cookie = '') {
+    const r = await request(url, { method: 'POST', headers: { cookie, 'content-type': 'application/x-www-form-urlencoded' }, body: new URLSearchParams(data), redirect: 'manual' });
+    return { status: r.status, location: r.headers.get('location'), cookie: r.headers.get('set-cookie')?.split(';')[0] };
+  }
+  async function register(username) {
+    const account = await post('/register', { username, password: 'a secure password' });
+    assert.equal(account.status, 303);
+    account.csrf = (await get('/dashboard', account.cookie)).text.match(/name="csrf" value="([^"]+)"/)[1];
+    return account;
+  }
+  const owner = await register('discord_owner'), reporter = await register('discord_reporter'), reviewer = await register('discord_reviewer');
+  db.prepare("INSERT INTO staff_access (user_id, rank, review_reports, updated_at) SELECT id, 'moderator', 1, ? FROM users WHERE username=?").run(new Date().toISOString(), 'discord_reviewer');
+  const data = { csrf: owner.csrf, name: '<Community>', description: '<community description>', invite: 'https://discord.gg/example', platform: 'Any', region: 'Europe' };
+  for (const invite of ['javascript:alert(1)', 'http://discord.gg/example', 'https://discord.gg.evil.test/example', 'https://evil.test@discord.gg/example', 'https://discord.com/not-invite/example', 'https://discord.gg/example?x=1']) {
+    assert.equal((await post('/communities/new', { ...data, invite }, owner.cookie)).status, 400);
+  }
+  const created = await post('/communities/new', data, owner.cookie);
+  assert.equal(created.status, 303);
+  const community = created.location;
+  assert.equal((await get(community)).status, 404);
+  assert.doesNotMatch((await get('/communities')).text, /&lt;Community&gt;/);
+  assert.match((await get('/communities/mine', owner.cookie)).text, /&lt;Community&gt;/);
+  assert.equal((await post(`${community}/edit`, { ...data, csrf: reporter.csrf, is_public: '1' }, reporter.cookie)).status, 404);
+  assert.equal((await post(`${community}/delete`, { csrf: owner.csrf }, owner.cookie)).status, 400);
+  assert.equal((await post(`${community}/edit`, { ...data, is_public: '1', invite: 'https://discord.com/invite/example' }, owner.cookie)).status, 303);
+  const publicPage = await get(community);
+  assert.match(publicPage.text, /&lt;Community&gt;/);
+  assert.match(publicPage.text, /&lt;community description&gt;/);
+  assert.match(publicPage.text, /https:\/\/discord\.com\/invite\/example/);
+  assert.match((await get('/communities?platform=PC%2FMac&region=Europe')).text, /&lt;Community&gt;/);
+  assert.doesNotMatch((await get('/communities?region=North+America')).text, /&lt;Community&gt;/);
+  assert.equal((await post('/report', { csrf: reporter.csrf, target: community, reason: 'unsafe invite' }, reporter.cookie)).status, 200);
+  const queue = await get('/moderation', reviewer.cookie);
+  assert.match(queue.text, /discord: &lt;Community&gt;/);
+  assert.match(queue.text, /https:\/\/discord\.com\/invite\/example/);
+  assert.equal((await post(`${community}/edit`, data, owner.cookie)).status, 303);
+  assert.equal((await get(community, reporter.cookie)).status, 404);
+  assert.equal((await post('/report', { csrf: reviewer.csrf, target: community, reason: 'private' }, reviewer.cookie)).status, 404);
+  assert.equal((await post(`${community}/delete`, { csrf: owner.csrf, confirm: '1' }, owner.cookie)).status, 303);
+  assert.equal((await get(community, owner.cookie)).status, 404);
+  assert.match((await get('/moderation', reviewer.cookie)).text, /discord: &lt;Community&gt;/);
+}
+
+test('Discord migration preserves existing report history', () => {
+  const db = new DatabaseSync(':memory:');
+  try {
+    for (const file of fs.readdirSync(path.join(__dirname, 'migrations')).filter(name => /^\d+.*\.sql$/.test(name) && name < '0015').sort()) {
+      db.exec(fs.readFileSync(path.join(__dirname, 'migrations', file), 'utf8'));
+    }
+    db.prepare('INSERT INTO users (id, username, password_hash) VALUES (?, ?, ?)').run('reporter', 'reporter', 'hash');
+    db.prepare('INSERT INTO users (id, username, password_hash) VALUES (?, ?, ?)').run('subject', 'subject', 'hash');
+    db.prepare("INSERT INTO content_reports (id, reporter_id, subject_id, content_type, content_id, title, snapshot, reason, created) VALUES (?, ?, ?, 'guild', ?, ?, ?, ?, ?)").run('report', 'reporter', 'subject', 'guild', 'Title', 'Snapshot', 'Reason', '2026-01-01');
+    db.exec(fs.readFileSync(path.join(__dirname, 'migrations', '0015_discord_directory.sql'), 'utf8'));
+    assert.deepEqual({ ...db.prepare('SELECT content_type, title, snapshot, status FROM content_reports WHERE id=?').get('report') }, { content_type: 'guild', title: 'Title', snapshot: 'Snapshot', status: 'Pending' });
+    db.prepare("INSERT INTO content_reports (id, reporter_id, subject_id, content_type, content_id, title, snapshot, reason, created) VALUES (?, ?, ?, 'discord', ?, ?, ?, ?, ?)").run('new-report', 'reporter', 'subject', 'community', 'Title', 'Invite', 'Reason', '2026-01-01');
+    assert.equal(db.prepare('SELECT COUNT(*) AS count FROM content_reports').get().count, 2);
+  } finally { db.close(); }
+});
+
 test('local achievement and recruitment workflows enforce privacy and ownership', async t => {
   const db = openDatabase(':memory:');
   const server = http.createServer(createApp(db));
@@ -400,6 +464,7 @@ test('local achievement and recruitment workflows enforce privacy and ownership'
   await exerciseRecruitment(request, db);
   await exerciseMessages(request);
   await exerciseReporting(request, db, 'NA');
+  await exerciseCommunities(request, db);
 });
 
 test('Pages Worker achievement and recruitment workflows enforce privacy and ownership', async t => {
@@ -418,6 +483,7 @@ test('Pages Worker achievement and recruitment workflows enforce privacy and own
   db.exec(fs.readFileSync(path.join(__dirname, 'migrations', '0012_guild_houses.sql'), 'utf8'));
   db.exec(fs.readFileSync(path.join(__dirname, 'migrations', '0013_character_showcases.sql'), 'utf8'));
   db.exec(fs.readFileSync(path.join(__dirname, 'migrations', '0014_guild_bookmarks.sql'), 'utf8'));
+  db.exec(fs.readFileSync(path.join(__dirname, 'migrations', '0015_discord_directory.sql'), 'utf8'));
   t.after(() => db.close());
   const env = {
     DB: {
@@ -459,6 +525,7 @@ test('Pages Worker achievement and recruitment workflows enforce privacy and own
   await exerciseRecruitment(request, db);
   await exerciseMessages(request);
   await exerciseReporting(request, db, 'North America');
+  await exerciseCommunities(request, db);
 
   const registration = await request('/register', { method: 'POST', headers: { 'content-type': 'application/x-www-form-urlencoded' }, body: new URLSearchParams({ username: 'guildowner', password: 'a secure password' }) });
   const cookie = registration.headers.get('set-cookie').split(';')[0];

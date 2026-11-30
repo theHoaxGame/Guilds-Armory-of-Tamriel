@@ -222,7 +222,7 @@ The live beta is deployed at:
 <https://tamriel-community.pages.dev/>
 
 It uses a Cloudflare Pages Worker and remote D1 database. Migrations through
-`0014_guild_bookmarks.sql` have been applied to the live database. These were
+`0015_discord_directory.sql` have been applied to the live database. These were
 applied explicitly rather than tracked by Wrangler's migration registry; do not
 replay the initial schema against it. Check the current schema and migration
 history before applying a new additive migration.

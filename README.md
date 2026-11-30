@@ -61,8 +61,8 @@ the site does not validate it. Entries follow the character's public/private
 setting, and the displayed update time is the website entry time, not an
 in-game completion time. There is no achievement catalog or importer.
 
-Guild advertisements, a standalone Discord directory, advanced comparison and
-leaderboards remain incomplete. Owners can also add manual crafting and
+Advanced guild advertisements, comparison and leaderboards remain incomplete.
+Owners can also add manual crafting and
 collection showcase entries with reported scope and notes. Entries are
 unverified, follow the character's privacy setting, and have no game catalog or
 automatic synchronization. Update times reflect website edits.
@@ -76,6 +76,10 @@ other recruitment workflows are not implemented.
 Guild owners can optionally enter a house name and visit instructions on their
 guild profile. These details follow the guild's public/private setting, are
 unverified, and do not initiate in-game travel.
+The standalone Discord directory lets signed-in users manage private or public
+community listings, search by name, platform and region, and report public
+listings. Only Discord invite URL formats are accepted; listings and links are
+not verified. Discord communities are independently operated.
 Signed-in users can privately bookmark up to 100 public guilds. If a bookmarked
 guild becomes private, its details are hidden and the bookmark can still be
 removed; it reappears if the guild is published again. Bookmarks are removed
@@ -111,7 +115,8 @@ actions do not enforce restrictions, and moderators cannot review reports
 involving themselves. Users can also report a public character, guild, or group using the footer's
 **Report content** link. Character reports capture a profile summary, not all
 gear, builds, achievements, crafting or collections; guild and group reports
-capture the description, not guild-house instructions.
+capture the description, not guild-house instructions. Discord community reports
+capture the description and invite URL.
 Reports can outlive deleted listings but are deleted if either account is
 deleted. Enforcement tools and a staffed review process remain incomplete.
 Reports can contain private text: restrict database access and moderator roles

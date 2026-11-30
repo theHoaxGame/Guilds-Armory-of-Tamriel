@@ -44,7 +44,8 @@ function moderationView(reports, contentReports, session) {
 const reportTargets = {
   characters: { table: 'characters', type: 'character', title: 'name', snapshot: "account_name || ' · ' || race || ' · ' || class || ' · ' || alliance || ' · ' || title", publicFilter: 'is_public=1' },
   guilds: { table: 'guilds', type: 'guild', title: 'name', snapshot: 'description', publicFilter: 'is_public=1' },
-  groups: { table: 'groups', type: 'group', title: 'title', snapshot: 'description', publicFilter: '1=1' }
+  groups: { table: 'groups', type: 'group', title: 'title', snapshot: 'description', publicFilter: '1=1' },
+  communities: { table: 'discord_communities', type: 'discord', title: 'name', snapshot: "description || ' · Invite: ' || invite", publicFilter: 'is_public=1' }
 };
 function adminView(users, session, query) {
   const levels = { member: 0, moderator: 1, administrator: 2, owner: 3 };
@@ -69,12 +70,12 @@ const staffUpdateSql = `INSERT INTO staff_access (user_id, rank, manage_users, r
 
 function layout(title, body, session) {
   return `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><meta name="theme-color" content="#101413"><title>${esc(title)} · Tamriel Community</title><link rel="stylesheet" href="/style.css"></head><body>
-  <header class="topbar"><a class="brand" href="/">✦ <span>TAMRIEL <b>COMMUNITY</b></span></a><nav aria-label="Main navigation"><a href="/characters">Armory</a><a href="/guilds">Guilds</a><a href="/events">Events</a><a href="/groups">Groups</a>${session ? `<a href="/messages">Messages <span aria-label="${session.unread} unread messages">(${session.unread})</span></a><a href="/applications">Applications</a><a href="/guild-bookmarks">Saved guilds</a><a href="/recruitment">Recruitment</a>${session.can_manage_users ? '<a href="/admin">Admin</a>' : ''}<a href="/dashboard">My account</a>` : '<a href="/login">Sign in</a><a class="nav-button" href="/register">Join</a>'}</nav></header>
+  <header class="topbar"><a class="brand" href="/">✦ <span>TAMRIEL <b>COMMUNITY</b></span></a><nav aria-label="Main navigation"><a href="/characters">Armory</a><a href="/guilds">Guilds</a><a href="/events">Events</a><a href="/groups">Groups</a><a href="/communities">Discord</a>${session ? `<a href="/messages">Messages <span aria-label="${session.unread} unread messages">(${session.unread})</span></a><a href="/applications">Applications</a><a href="/guild-bookmarks">Saved guilds</a><a href="/recruitment">Recruitment</a>${session.can_manage_users ? '<a href="/admin">Admin</a>' : ''}<a href="/dashboard">My account</a>` : '<a href="/login">Sign in</a><a class="nav-button" href="/register">Join</a>'}</nav></header>
   <main>${body}</main><footer><span>✦ TAMRIEL COMMUNITY</span><p>An independent community project. Not affiliated with or endorsed by ZeniMax Online Studios or Bethesda. Profiles and guild listings are user-submitted.</p><p><a href="/guidelines">Community guidelines</a> | <a href="/privacy">Privacy notice</a> · <a href="/art-credits">Art credits</a>${session ? ' · <a href="/report">Report content</a> · <a href="/account">Account settings</a> · <a href="/account/delete">Delete account</a>' : ''}${session?.is_moderator ? ' · <a href="/moderation">Moderation</a>' : ''}${session?.can_manage_users ? ' · <a href="/admin">Administration</a>' : ''}</p></footer></body></html>`;
 }
 function privacyNotice() {
   return `<article class="guidelines panel">${pageTitle('YOUR COMMUNITY', 'Beta privacy notice', 'How this beta handles information you choose to share.')}
-    <h3>Information you provide</h3><p>We store account credentials as password hashes and store the profile, guild, event, group, application, message, bookmark and report information you submit. Do not use your ESO password or share sensitive personal information.</p>
+    <h3>Information you provide</h3><p>We store account credentials as password hashes and store the profile, guild, Discord community, event, group, application, message, bookmark and report information you submit. Do not use your ESO password or share sensitive personal information.</p>
     <h3>Visibility</h3><p>Published profiles and listings are public; their content can be copied by others. Private character and guild profiles are available to their owners. Applications and messages are stored on the server, not end-to-end encrypted. Authorized reviewers can see reported messages or content snapshots and the report reason. Your saved guilds are private.</p>
     <h3>Hosting and security</h3><p>The beta is hosted by Cloudflare, which processes requests and may collect technical information under its own policies. The site uses a seven-day session cookie for sign-in and stores security and abuse-prevention records. External links lead to independently operated services.</p>
     <h3>Deletion and recovery</h3><p>Signed-in users can delete their account using the footer link. This deletes associated site records, including messages sent and received and reports involving the account, from the active database. Cloudflare point-in-time recovery may retain earlier database states for a limited period, and public content may have been copied elsewhere. Restoring a backup can reintroduce deleted records and requires operator reconciliation.</p>
@@ -241,6 +242,33 @@ function showcasesHtml(characterId, entries, editable, session) {
 function guildBookmarkForm(guildId, saved, session) {
   return `<form method="post" action="/guild-bookmarks/${guildId}/${saved ? 'remove' : 'add'}">${csrf(session)}<button class="button secondary">${saved ? 'Remove bookmark' : 'Bookmark guild'}</button></form>`;
 }
+function discordInvite(value) {
+  try {
+    const url = new URL(value);
+    if (url.protocol !== 'https:' || url.username || url.password || url.port || url.search || url.hash) return '';
+    if (!((url.hostname === 'discord.gg' && /^\/[a-zA-Z0-9_-]+\/?$/.test(url.pathname)) ||
+      (url.hostname === 'discord.com' && /^\/invite\/[a-zA-Z0-9_-]+\/?$/.test(url.pathname)))) return '';
+    return url.href;
+  } catch { return ''; }
+}
+function communityForm(entry, session, action) {
+  return `<form class="panel form-grid" method="post" action="${action}">${csrf(session)}
+    ${field('name', 'Community name', entry.name, { required: true })}
+    ${field('description', 'Description', entry.description, { textarea: true, max: 2000 })}
+    ${field('invite', 'Discord invite URL', entry.invite, { required: true, max: 2048 })}
+    ${select('platform', 'Platform', ['Any', ...guildPlatforms], entry.platform || 'Any')}
+    ${select('region', 'Region', ['Any', 'North America', 'Europe'], entry.region || 'Any')}
+    <label class="check"><input type="checkbox" name="is_public" value="1" ${entry.is_public ? 'checked' : ''}> Publish in the directory</label>
+    <p class="muted full">Only list communities you have permission to represent. Invites and descriptions are public when published and are not verified. Discord is independently operated.</p>
+    <button class="button">Save community</button></form>`;
+}
+function communityCards(entries, showPrivacy) {
+  return entries.map(c => `<a class="profile-card" href="/communities/${c.id}"><span class="avatar">✦</span><div><h3>${esc(c.name)}</h3><p>${esc(c.platform)} · ${esc(c.region)}${showPrivacy ? ` · ${c.is_public ? 'Public' : 'Private'}` : ''}</p></div><b>↗</b></a>`).join('');
+}
+function communityPage(c, owner, session) {
+  const invite = discordInvite(c.invite);
+  return `<a class="back" href="/communities">← Discord directory</a>${pageTitle('COMMUNITY DIRECTORY', c.name, `${c.platform} · ${c.region}`)}<div class="panel"><p class="preserve">${esc(c.description)}</p><p class="muted">Community-submitted and unverified. Discord and its communities are independently operated.</p>${invite ? `<p><a class="button" href="${esc(invite)}" target="_blank" rel="nofollow noopener noreferrer">Open Discord invite ↗</a></p>` : notice('Invite unavailable.')}${owner ? `<div class="actions"><a class="button secondary" href="/communities/${c.id}/edit">Edit listing</a><form method="post" action="/communities/${c.id}/delete">${csrf(session)}<label class="check"><input type="checkbox" name="confirm" value="1" required> Permanently delete listing</label><button class="button secondary">Delete listing</button></form></div>` : ''}</div>`;
+}
 function guildBookmarksPage(bookmarks, session) {
   const cards = bookmarks.map(g => `<article class="panel"><h3>${g.is_public ? `<a href="/guilds/${g.id}">${esc(g.name)}</a>` : 'Unavailable guild'}</h3>${g.is_public ? `<p>${esc(g.platform)} · ${esc(g.region)}</p>` : '<p>This listing is no longer public.</p>'}${guildBookmarkForm(g.id, true, session)}</article>`).join('');
   return `${pageTitle('TAMRIEL GUILDS', 'Saved guilds.', 'Your bookmarks are private.')}<p class="muted">You can save up to 100 guilds. Unpublished listings appear without their details until public again; you can remove them here.</p><div class="details-grid">${cards || notice('No saved guilds yet.')}</div>`;
@@ -353,9 +381,9 @@ export default {
         let suggested = '';
         try {
           const previous = new URL(request.headers.get('Referer') || '');
-          if (previous.origin === url.origin && /^\/(characters|guilds|groups)\/[a-f0-9-]+\/?$/.test(previous.pathname)) suggested = previous.href;
+          if (previous.origin === url.origin && /^\/(characters|guilds|groups|communities)\/[a-f0-9-]+\/?$/.test(previous.pathname)) suggested = previous.href;
         } catch { /* No usable referring page. */ }
-        return response('Report content', `${pageTitle('COMMUNITY SAFETY', 'Report public content.', 'Paste a public character, guild, or group page URL from this site.')}<form method="post" action="/report" class="panel form-grid">${csrf(session)}${field('target', 'Public page URL', suggested, { required: true, max: 2048 })}${field('reason', 'Reason for report', '', { textarea: true, required: true, max: 1000 })}<p>A snapshot of the profile summary or listing description and your reason will be shared with reviewers. It does not include equipment, builds, showcases, or guild-house instructions; describe the concern in your reason. It remains if the listing is removed, but is deleted if either account is deleted. Review is not guaranteed or immediate.${reviewers ? '' : ' No reviewers are currently assigned.'}</p><button class="button">Submit report</button></form>`, session);
+        return response('Report content', `${pageTitle('COMMUNITY SAFETY', 'Report public content.', 'Paste a public character, guild, group, or Discord community page URL from this site.')}<form method="post" action="/report" class="panel form-grid">${csrf(session)}${field('target', 'Public page URL', suggested, { required: true, max: 2048 })}${field('reason', 'Reason for report', '', { textarea: true, required: true, max: 1000 })}<p>A snapshot of the profile summary or listing description, Discord invite where applicable, and your reason will be shared with reviewers. It does not include equipment, builds, showcases, or guild-house instructions; describe the concern in your reason. It remains if the listing is removed, but is deleted if either account is deleted. Review is not guaranteed or immediate.${reviewers ? '' : ' No reviewers are currently assigned.'}</p><button class="button">Submit report</button></form>`, session);
       }
       if (method === 'GET' && path === '/messages/compose') {
         if (!session) return errorResponse(401, 'Please sign in to send a message.', session);
@@ -393,7 +421,7 @@ export default {
         return response('My applications', `${pageTitle('TAMRIEL GUILDS', 'My applications.', 'Apply to a public guild and check your application status.')}<div class="details-grid">${cards || notice('No applications yet.')}</div><h2>Apply to a guild</h2>${form}`, session);
       }
       if (method === 'GET' && path === '/account/delete' && session) {
-        return response('Delete account', `${pageTitle('ACCOUNT', 'Delete your account?', 'This cannot be undone.')}<div class="panel"><p>This permanently deletes your account, sessions, characters, builds, equipment, achievements, crafting and collection showcases, guild bookmarks, guild listings, groups, events, registrations and applications. Applications and registrations submitted to your guilds, groups and events will also be deleted. Messages you sent or received will be deleted, including from other users' inboxes; reports involving your account will also be deleted.</p><form method="post" action="/account/delete" class="form-grid">${csrf(session)}${field('confirmation', 'Type DELETE to confirm', '', { required: true })}<div class="actions"><button class="button">Permanently delete account</button><a class="button secondary" href="/dashboard">Cancel</a></div></form></div>`, session);
+        return response('Delete account', `${pageTitle('ACCOUNT', 'Delete your account?', 'This cannot be undone.')}<div class="panel"><p>This permanently deletes your account, sessions, characters, builds, equipment, achievements, crafting and collection showcases, guild bookmarks, guild listings, Discord communities, groups, events, registrations and applications. Applications and registrations submitted to your guilds, groups and events will also be deleted. Messages you sent or received will be deleted, including from other users' inboxes; reports involving your account will also be deleted.</p><form method="post" action="/account/delete" class="form-grid">${csrf(session)}${field('confirmation', 'Type DELETE to confirm', '', { required: true })}<div class="actions"><button class="button">Permanently delete account</button><a class="button secondary" href="/dashboard">Cancel</a></div></form></div>`, session);
       }
       if (method === 'GET' && path === '/account' && session) return response('Account settings', `${pageTitle('ACCOUNT', 'Account settings.', 'Choose what you share on your character profiles.')}<form class="panel form-grid" method="post" action="/account">${csrf(session)}${field('discord', 'Public Discord name (optional)', session.discord)}<p class="muted full">Displayed on all your public character profiles. Leave blank to hide it. Private profiles remain private.</p><button class="button">Save settings</button></form><p><a href="/account/recovery">Manage recovery code</a></p>`, session);
       if (method === 'GET' && path === '/recruitment' && session) {
@@ -555,6 +583,29 @@ export default {
         return response('Guild search', `${pageTitle('TAMRIEL GUILDS', 'Find your community.', 'Search community-submitted guild profiles.')}<form class="filters panel" method="get">${field('q', 'Guild name', q)}${select('platform', 'Platform', guildPlatforms, platform, true)}${select('region', 'Region', regions, region, true)}${select('alliance', 'Alliance', alliances, alliance, true)}${select('focus', 'Guild focus', guildFocuses, focus, true)}${select('recruitment', 'Recruitment', recruitment, recruitmentStatus, true)}<button class="button">Search guilds</button></form><div class="section-title"><h2>Guilds</h2><p>Showing up to 100 public listings</p></div><div class="guild-list">${cards || notice('No guilds match this search.')}</div><div class="actions">${session ? '<a class="button" href="/guilds/new">Add guild</a>' : '<a class="button" href="/register">Create an account to add a guild</a>'}</div>`, session);
       }
       if (method === 'GET' && path === '/guilds/new' && session) return response('Add guild', `${pageTitle('TAMRIEL GUILDS', 'Add your guild.', 'Create a public, community-submitted guild profile.')}${guildForm({}, session, '/guilds/new')}`, session);
+      if (method === 'GET' && path === '/communities') {
+        const q = (url.searchParams.get('q') || '').trim().slice(0, 120);
+        const platform = url.searchParams.get('platform') || '', region = url.searchParams.get('region') || '';
+        const like = '%' + q.replace(/[\\%_]/g, '\\$&') + '%';
+        const entries = await env.DB.prepare(`SELECT * FROM discord_communities WHERE is_public=1 AND name LIKE ? ESCAPE '\\'
+          AND (?='' OR platform=? OR platform='Any') AND (?='' OR region=? OR region='Any')
+          ORDER BY name COLLATE NOCASE LIMIT 100`).bind(like, platform, platform, region, region).all();
+        return response('Discord directory', `${pageTitle('COMMUNITY DIRECTORY', 'Find a Discord community.', 'Browse independently operated, unverified community submissions.')}<form class="filters panel" method="get">${field('q', 'Community name', q)}${select('platform', 'Platform', guildPlatforms, platform, true)}${select('region', 'Region', ['North America', 'Europe'], region, true)}<button class="button">Search</button></form><p class="muted">Showing up to 100 public listings. Use your judgment when joining external communities.</p><div class="profile-list">${communityCards(entries.results, false) || notice('No communities found.')}</div><div class="actions">${session ? '<a class="button" href="/communities/new">Add community</a><a class="button secondary" href="/communities/mine">My communities</a>' : '<a class="button" href="/register">Create an account to add a community</a>'}</div>`, session);
+      }
+      if (method === 'GET' && (path === '/communities/new' || path === '/communities/mine')) {
+        if (!session) return errorResponse(401, 'Please sign in first.', session);
+        if (path === '/communities/new') return response('Add community', `${pageTitle('COMMUNITY DIRECTORY', 'Add a community.', 'Listings start private.')}${communityForm({}, session, path)}`, session);
+        const entries = await env.DB.prepare('SELECT * FROM discord_communities WHERE owner_id=? ORDER BY name COLLATE NOCASE').bind(session.id).all();
+        return response('My communities', `${pageTitle('COMMUNITY DIRECTORY', 'My communities.', 'Manage your directory listings.')}<div class="profile-list">${communityCards(entries.results, true) || notice('No community listings yet.')}</div><p><a class="button" href="/communities/new">Add community</a></p>`, session);
+      }
+      const communityMatch = path.match(/^\/communities\/([a-f0-9-]+)(?:\/(edit))?$/);
+      if (method === 'GET' && communityMatch) {
+        const entry = await env.DB.prepare('SELECT * FROM discord_communities WHERE id=?').bind(communityMatch[1]).first();
+        const owns = session && entry?.owner_id === session.id;
+        if (!entry || (!entry.is_public && !owns) || (communityMatch[2] && !owns)) return errorResponse(404, 'Community not found.', session);
+        if (communityMatch[2]) return response('Edit community', `${pageTitle('COMMUNITY DIRECTORY', 'Edit community.', entry.name)}${communityForm(entry, session, path)}`, session);
+        return response(entry.name, communityPage(entry, owns, session), session);
+      }
       if (method === 'GET' && path === '/guild-bookmarks') {
         if (!session) return errorResponse(401, 'Sign in to view your bookmarks.', session);
         const bookmarks = await env.DB.prepare(`SELECT g.id, g.is_public, CASE WHEN g.is_public=1 THEN g.name END AS name,
@@ -652,8 +703,8 @@ export default {
           const targetInput = required(params, 'target', 2048), reason = required(params, 'reason', 1000);
           let target;
           try { target = new URL(targetInput, url.origin); } catch { return errorResponse(400, 'Invalid public page URL.', session); }
-          const match = target.pathname.match(/^\/(characters|guilds|groups)\/([a-f0-9-]+)\/?$/);
-          if (target.origin !== url.origin || !match) return errorResponse(400, 'Provide a public character, guild, or group URL from this site.', session);
+          const match = target.pathname.match(/^\/(characters|guilds|groups|communities)\/([a-f0-9-]+)\/?$/);
+          if (target.origin !== url.origin || !match) return errorResponse(400, 'Provide a public character, guild, group, or Discord community URL from this site.', session);
           const window = Math.floor(Date.now() / 3600000);
           const attempt = await env.DB.prepare(`INSERT INTO report_attempts (user_id, window, attempts) VALUES (?, ?, 1)
             ON CONFLICT(user_id) DO UPDATE SET window=excluded.window, attempts=CASE WHEN report_attempts.window=excluded.window THEN report_attempts.attempts+1 ELSE 1 END
@@ -936,6 +987,28 @@ export default {
             optional(params, 'rotation', 4000), optional(params, 'strategy', 4000), optional(params, 'notes', 4000),
             new Date().toISOString(), b.id, c.id).run();
           return redirect(`/characters/${c.id}/builds/${b.id}`);
+        }
+        const communityAction = path.match(/^\/communities\/([a-f0-9-]+)\/(edit|delete)$/);
+        if (path === '/communities/new' || communityAction) {
+          const entry = communityAction ? await env.DB.prepare('SELECT * FROM discord_communities WHERE id=? AND owner_id=?').bind(communityAction[1], session.id).first() : null;
+          if (communityAction && !entry) return errorResponse(404, 'Community not found.', session);
+          if (communityAction && communityAction[2] === 'delete') {
+            if (params.get('confirm') !== '1') return errorResponse(400, 'Confirm deletion first.', session);
+            const result = await env.DB.prepare('DELETE FROM discord_communities WHERE id=? AND owner_id=?').bind(entry.id, session.id).run();
+            if (!result.meta.changes) return errorResponse(404, 'Community not found.', session);
+            return redirect('/communities/mine');
+          }
+          const invite = discordInvite(required(params, 'invite', 2048));
+          if (!invite) return errorResponse(400, 'Provide an HTTPS Discord invite URL.', session);
+          const values = [required(params, 'name'), optional(params, 'description', 2000), invite,
+            choice(params, 'platform', ['Any', ...guildPlatforms]), choice(params, 'region', ['Any', 'North America', 'Europe']),
+            params.get('is_public') === '1' ? 1 : 0, new Date().toISOString()];
+          const id = entry ? entry.id : crypto.randomUUID();
+          if (entry) {
+            const result = await env.DB.prepare('UPDATE discord_communities SET name=?, description=?, invite=?, platform=?, region=?, is_public=?, updated=? WHERE id=? AND owner_id=?').bind(...values, id, session.id).run();
+            if (!result.meta.changes) return errorResponse(404, 'Community not found.', session);
+          } else await env.DB.prepare('INSERT INTO discord_communities (name, description, invite, platform, region, is_public, updated, id, owner_id) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)').bind(...values, id, session.id).run();
+          return redirect(`/communities/${id}`);
         }
         const bookmarkAction = path.match(/^\/guild-bookmarks\/([a-f0-9-]+)\/(add|remove)$/);
         if (bookmarkAction) {
