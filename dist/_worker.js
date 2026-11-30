@@ -302,10 +302,12 @@ export default {
       }
       if (method === 'GET' && path === '/messages/compose') {
         if (!session) return errorResponse(401, 'Please sign in to send a message.', session);
-        const characterId = url.searchParams.get('character') || '';
-        const target = await env.DB.prepare('SELECT id, name FROM characters WHERE id=? AND is_public=1 AND owner_id!=?').bind(characterId, session.id).first();
-        if (!target) return errorResponse(404, 'Public character not found.', session);
-        return response('Send message', `${pageTitle('PRIVATE MESSAGES', 'Send player a message.', `Message the owner of ${target.name}.`)}<form method="post" action="/messages/send" class="panel form-grid">${csrf(session)}<input type="hidden" name="character_id" value="${esc(target.id)}">${field('body', 'Message', '', { textarea: true, required: true, max: 2000 })}<p>Messages are not end-to-end encrypted. The recipient can report this message to moderators.</p><button class="button">Send message</button></form>`, session);
+        const characterId = url.searchParams.get('character') || '', guildId = url.searchParams.get('guild') || '';
+        if (!!characterId === !!guildId) return errorResponse(404, 'Public profile not found.', session);
+        const table = characterId ? 'characters' : 'guilds', id = characterId || guildId;
+        const target = await env.DB.prepare(`SELECT id, name FROM ${table} WHERE id=? AND is_public=1 AND owner_id!=?`).bind(id, session.id).first();
+        if (!target) return errorResponse(404, 'Public profile not found.', session);
+        return response('Send message', `${pageTitle('PRIVATE MESSAGES', 'Send player a message.', `Message the owner of ${target.name}.`)}<form method="post" action="/messages/send" class="panel form-grid">${csrf(session)}<input type="hidden" name="${characterId ? 'character_id' : 'guild_id'}" value="${esc(target.id)}">${field('body', 'Message', '', { textarea: true, required: true, max: 2000 })}<p>Messages are not end-to-end encrypted. The recipient can report this message to moderators.</p><button class="button">Send message</button></form>`, session);
       }
       if (method === 'GET' && path === '/messages') {
         if (!session) return errorResponse(401, 'Please sign in first.', session);
@@ -506,7 +508,7 @@ export default {
           const accent = /^#[0-9a-f]{6}$/i.test(g.accent) ? g.accent : '#d8b77c';
           const owner = session && g.owner_id === session.id;
           const discordUrl = safeHttpUrl(g.discord), websiteUrl = safeHttpUrl(g.website);
-          return response(g.name, `<a class="back" href="/guilds">← All guilds</a><section class="guild-profile" style="--guild-accent:${esc(accent)}"><div class="guild-banner"><div class="guild-emblem large">${esc(g.name[0]?.toUpperCase())}</div><div><span class="eyebrow">COMMUNITY-SUBMITTED GUILD</span><h1>${esc(g.name)}</h1><p>${esc(g.platform)} · ${esc(g.region)} · ${esc(g.alliance)}</p></div></div><div class="guild-stats"><article><span>Members</span><strong>${g.member_count}</strong></article><article><span>Recruitment</span><strong>${esc(g.recruitment)}</strong></article><article><span>Activity</span><strong>${esc(g.activity)}</strong></article><article><span>Minimum CP</span><strong>${g.min_cp}</strong></article></div><div class="guild-body"><article class="panel"><h2>About</h2><p class="preserve">${esc(g.description || 'No description provided.')}</p><div class="tag-list">${tags}</div></article><aside class="panel"><h3>Guild details</h3><p>Language: ${esc(g.language)}</p><p>Beginner friendly: ${g.beginner_friendly ? 'Yes' : 'No'}</p><p>Voice chat: ${g.voice_required ? 'Required' : 'Not required'}</p>${discordUrl ? `<p><a href="${esc(discordUrl)}" rel="nofollow noopener" target="_blank">Discord invitation ↗</a></p>` : ''}${websiteUrl ? `<p><a href="${esc(websiteUrl)}" rel="nofollow noopener" target="_blank">Guild website ↗</a></p>` : ''}<p class="muted">Updated ${stamp(g.updated)} · Community-submitted</p></aside></div>${owner ? `<div class="actions"><a class="button secondary" href="/guilds/${g.id}/edit">Edit guild</a></div>` : ''}</section>`, session);
+          return response(g.name, `<a class="back" href="/guilds">← All guilds</a><section class="guild-profile" style="--guild-accent:${esc(accent)}"><div class="guild-banner"><div class="guild-emblem large">${esc(g.name[0]?.toUpperCase())}</div><div><span class="eyebrow">COMMUNITY-SUBMITTED GUILD</span><h1>${esc(g.name)}</h1><p>${esc(g.platform)} · ${esc(g.region)} · ${esc(g.alliance)}</p></div></div><div class="guild-stats"><article><span>Members</span><strong>${g.member_count}</strong></article><article><span>Recruitment</span><strong>${esc(g.recruitment)}</strong></article><article><span>Activity</span><strong>${esc(g.activity)}</strong></article><article><span>Minimum CP</span><strong>${g.min_cp}</strong></article></div><div class="guild-body"><article class="panel"><h2>About</h2><p class="preserve">${esc(g.description || 'No description provided.')}</p><div class="tag-list">${tags}</div></article><aside class="panel"><h3>Guild details</h3><p>Language: ${esc(g.language)}</p><p>Beginner friendly: ${g.beginner_friendly ? 'Yes' : 'No'}</p><p>Voice chat: ${g.voice_required ? 'Required' : 'Not required'}</p>${discordUrl ? `<p><a href="${esc(discordUrl)}" rel="nofollow noopener" target="_blank">Discord invitation ↗</a></p>` : ''}${websiteUrl ? `<p><a href="${esc(websiteUrl)}" rel="nofollow noopener" target="_blank">Guild website ↗</a></p>` : ''}<p class="muted">Updated ${stamp(g.updated)} · Community-submitted</p></aside></div>${owner ? `<div class="actions"><a class="button secondary" href="/guilds/${g.id}/edit">Edit guild</a></div>` : `<div class="actions"><a class="button secondary" href="/messages/compose?guild=${g.id}">Message guild owner</a></div>`}</section>`, session);
         }
         if (method === 'GET' && tail === 'edit' && session && g.owner_id === session.id) {
           const focusRows = await env.DB.prepare('SELECT focus FROM guild_focuses WHERE guild_id = ?').bind(g.id).all();
@@ -626,20 +628,21 @@ export default {
           return response('Report submitted', `${notice('Report submitted for review.')}<p><a href="/messages">Return to your inbox</a></p>`, session);
         }
         if (path === '/messages/send') {
-          const characterId = optional(params, 'character_id', 64);
-          const recipient = characterId || required(params, 'recipient', 40), body = required(params, 'body', 2000);
+          const characterId = optional(params, 'character_id', 64), guildId = optional(params, 'guild_id', 64);
+          if (characterId && guildId) return errorResponse(400, 'Choose one recipient.', session);
+          const recipient = characterId || guildId || required(params, 'recipient', 40), body = required(params, 'body', 2000);
           const window = Math.floor(Date.now() / 3600000);
           const attempt = await env.DB.prepare(`INSERT INTO message_attempts (user_id, window, attempts) VALUES (?, ?, 1)
             ON CONFLICT(user_id) DO UPDATE SET window=excluded.window, attempts=CASE WHEN message_attempts.window=excluded.window THEN message_attempts.attempts+1 ELSE 1 END
             WHERE message_attempts.window!=excluded.window OR message_attempts.attempts<20`).bind(session.id, window).run();
           if (!attempt.meta.changes) return errorResponse(429, 'Message limit reached. Try again later.', session);
-          const recipientCondition = characterId ? 'u.id=(SELECT owner_id FROM characters WHERE id=? AND is_public=1)' : 'u.username=?';
+          const recipientCondition = characterId ? 'u.id=(SELECT owner_id FROM characters WHERE id=? AND is_public=1)' : guildId ? 'u.id=(SELECT owner_id FROM guilds WHERE id=? AND is_public=1)' : 'u.username=?';
           const result = await env.DB.prepare(`INSERT INTO private_messages (id, sender_id, recipient_id, body, sent_at)
             SELECT ?, ?, u.id, ?, ? FROM users u WHERE ${recipientCondition} AND u.id!=?
             AND NOT EXISTS (SELECT 1 FROM message_blocks b WHERE (b.blocker_id=u.id AND b.blocked_id=?) OR (b.blocker_id=? AND b.blocked_id=u.id))`)
             .bind(crypto.randomUUID(), session.id, body, new Date().toISOString(), recipient, session.id, session.id, session.id).run();
           if (!result.meta.changes) return errorResponse(400, 'Unable to deliver message.', session);
-          if (characterId) return response('Message sent', `${notice('Message sent.')}<p><a href="/messages">Go to your inbox</a></p>`, session);
+          if (characterId || guildId) return response('Message sent', `${notice('Message sent.')}<p><a href="/messages">Go to your inbox</a></p>`, session);
           return redirect('/messages');
         }
         const messageAction = path.match(/^\/messages\/([a-f0-9-]+)\/(read|delete|block)$/);

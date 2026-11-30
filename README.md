@@ -75,8 +75,8 @@ officer management and role-specific capacity limits are not included.
 The group finder supports player-created public listings, platform and region
 filters, role selection and capacity waitlists. Group owners can close or
 delete listings; notifications and role-specific limits are not included.
-Signed-in users can message the owner of another public character from its
-profile, or send private website messages by website username, reply,
+Signed-in users can message the owner of another public character or guild
+from its profile, or send private website messages by website username, reply,
 mark messages read, delete received messages and block senders. The navigation
 count is unread messages and updates on page loads. Messages are stored on the
 server, not end-to-end encrypted; there is no sent-message view. Recipients can

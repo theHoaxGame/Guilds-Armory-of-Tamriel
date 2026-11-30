@@ -121,6 +121,13 @@ async function exerciseRecruitment(request) {
   const guild = await post('/guilds/new', guildData, owner.cookie);
   assert.equal(guild.status, 303);
   const guildId = guild.location.split('/').pop();
+  assert.match((await get(guild.location, applicant.cookie)).text, /Message guild owner/);
+  assert.doesNotMatch((await get(guild.location, owner.cookie)).text, /Message guild owner/);
+  assert.equal((await get(`/messages/compose?guild=${guildId}`, owner.cookie)).status, 404);
+  assert.match((await get(`/messages/compose?guild=${guildId}`, applicant.cookie)).text, /Message the owner of Recruiting guild/);
+  assert.equal((await post('/messages/send', { csrf: applicant.csrf, guild_id: guildId, body: 'Hello guild owner' }, applicant.cookie)).status, 200);
+  assert.match((await get('/messages', owner.cookie)).text, /Hello guild owner/);
+  assert.equal((await post('/messages/send', { csrf: applicant.csrf, guild_id: guildId, character_id: guildId, body: 'Invalid' }, applicant.cookie)).status, 400);
   assert.equal((await get('/applications')).status, 404);
   const data = { csrf: applicant.csrf, guild_id: guildId, message: '<Private application>' };
   assert.equal((await post('/applications', { ...data, csrf: 'bad' }, applicant.cookie)).status, 403);
@@ -163,6 +170,8 @@ async function exerciseRecruitment(request) {
   assert.match((await get('/events/mine', outsider.cookie)).text, /Registered/);
   assert.equal((await post(`${event.location}/delete`, { csrf: outsider.csrf, confirm: '1' }, outsider.cookie)).status, 404);
   assert.equal((await post(`${guild.location}/edit`, { ...guildData, is_public: '0' }, owner.cookie)).status, 303);
+  assert.equal((await get(`/messages/compose?guild=${guildId}`, applicant.cookie)).status, 404);
+  assert.equal((await post('/messages/send', { csrf: applicant.csrf, guild_id: guildId, body: 'Private guild' }, applicant.cookie)).status, 400);
   assert.equal((await get(event.location, outsider.cookie)).status, 404);
   assert.equal((await post(`${event.location}/register`, { csrf: applicant.csrf, role: 'Tank' }, applicant.cookie)).status, 404);
   assert.equal((await post(`${event.location}/cancel`, { csrf: outsider.csrf }, outsider.cookie)).status, 303);
