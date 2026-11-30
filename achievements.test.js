@@ -8,7 +8,7 @@ const crypto = require('node:crypto');
 const { DatabaseSync } = require('node:sqlite');
 const { openDatabase, createApp } = require('./server');
 
-async function exerciseAchievements(request, region) {
+async function exerciseAchievements(request, region, db) {
   async function get(path, cookie = '') {
     const response = await request(path, { headers: { cookie } });
     return { status: response.status, text: await response.text() };
@@ -30,6 +30,8 @@ async function exerciseAchievements(request, region) {
   const character = { csrf: token, name: 'Test character', account_name: '@owner', platform: 'PC/Mac', region, alliance: 'Aldmeri Dominion', class: 'Arcanist', race: 'Khajiit' };
   const profile = (await post('/characters/new', character, owner.cookie)).location;
   assert.ok(profile);
+  const characterId = profile.split('/').pop();
+  db.prepare('INSERT INTO character_trial_progress (character_id, completed, updated) VALUES (?, ?, ?)').run(characterId, JSON.stringify(['blackrose-prison:4', 'vateshran-hollows:4']), new Date().toISOString());
   assert.equal((await post(`${profile}/showcases/crafting`, { csrf: token, name: '<Alchemy>', scope: 'Character-specific', notes: '<learned>' }, owner.cookie)).status, 303);
   assert.equal((await post(`${profile}/showcases/collection`, { csrf: token, name: 'Collected mount', scope: 'Account-wide', notes: 'Self-reported' }, owner.cookie)).status, 303);
   assert.equal((await post(`${profile}/showcases/crafting`, { csrf: otherToken, name: 'Stolen', scope: 'Unknown' }, other.cookie)).status, 404);
@@ -43,14 +45,24 @@ async function exerciseAchievements(request, region) {
     assert.ok(ownPage.text.includes(activity), `Missing ${activity}`);
   }
   assert.doesNotMatch(ownPage.text, /Dreadsail Reef|Sanity&#39;s Edge/);
+  const trialsTable = ownPage.text.split('<caption>Trials</caption>')[1].split('</table>')[0];
+  const arenasTable = ownPage.text.split('<caption>Arenas</caption>')[1].split('</table>')[0];
+  assert.match(trialsTable, /<th scope="col">Trifecta<\/th>/);
+  assert.doesNotMatch(trialsTable, /<th scope="col">No-death<\/th>/);
+  assert.match(arenasTable, /<th scope="col">No-death<\/th>/);
+  assert.doesNotMatch(arenasTable, /<th scope="col">Trifecta<\/th>/);
+  for (const id of ['blackrose-prison', 'maelstrom-arena', 'vateshran-hollows']) assert.match(arenasTable, new RegExp(`value="${id}:5"`));
+  assert.doesNotMatch(arenasTable, /value="(?:blackrose-prison|vateshran-hollows):4"/);
   const progressPath = `${profile}/achievements/progress`;
   const progress = new URLSearchParams({ csrf: token, progress_form: '1' });
-  for (const key of ['sunspire:1', 'sunspire:3', 'vateshran-hollows:4', 'maelstrom-arena:5']) progress.append('completed', key);
+  for (const key of ['sunspire:1', 'sunspire:3', 'blackrose-prison:5', 'maelstrom-arena:5', 'vateshran-hollows:5']) progress.append('completed', key);
   assert.equal((await post(progressPath, progress, owner.cookie)).status, 303);
+  assert.deepEqual(JSON.parse(db.prepare('SELECT completed FROM character_trial_progress WHERE character_id=?').get(characterId).completed).filter(key => key.endsWith(':4')), ['blackrose-prison:4', 'vateshran-hollows:4']);
   assert.equal((await post(progressPath, { csrf: otherToken, progress_form: '1', completed: 'sunspire:0' }, other.cookie)).status, 404);
   assert.equal((await post(progressPath, { csrf: 'wrong', progress_form: '1' }, owner.cookie)).status, 403);
   assert.equal((await post(progressPath, { csrf: token, progress_form: '1', completed: 'sunspire:99' }, owner.cookie)).status, 400);
   assert.equal((await post(progressPath, { csrf: token, progress_form: '1', completed: 'maelstrom-arena:3' }, owner.cookie)).status, 400);
+  assert.equal((await post(progressPath, { csrf: token, progress_form: '1', completed: 'vateshran-hollows:4' }, owner.cookie)).status, 400);
   assert.equal((await post(progressPath, { csrf: token }, owner.cookie)).status, 400);
   const duplicate = new URLSearchParams({ csrf: token, progress_form: '1' });
   duplicate.append('completed', 'sunspire:1'); duplicate.append('completed', 'sunspire:1');
@@ -58,8 +70,9 @@ async function exerciseAchievements(request, region) {
   const savedProgress = (await get(profile, owner.cookie)).text;
   assert.match(savedProgress, /value="sunspire:1"[^>]* checked/);
   assert.match(savedProgress, /value="sunspire:3"[^>]* checked/);
-  assert.match(savedProgress, /value="vateshran-hollows:4"[^>]* checked/);
+  assert.match(savedProgress, /value="blackrose-prison:5"[^>]* checked/);
   assert.match(savedProgress, /value="maelstrom-arena:5"[^>]* checked/);
+  assert.match(savedProgress, /value="vateshran-hollows:5"[^>]* checked/);
   assert.match(ownPage.text, /&lt;My achievement&gt;/);
   assert.match(ownPage.text, /&lt;script&gt;not executable&lt;\/script&gt;/);
   assert.match(ownPage.text, /Manually entered and unverified/);
@@ -80,13 +93,14 @@ async function exerciseAchievements(request, region) {
   const publicPage = await get(profile);
   assert.equal(publicPage.status, 200);
   const publicProgress = publicPage.text.split('<div class="trial-progress">')[1].split('<p class="muted">Manually entered')[0];
-  assert.equal((publicProgress.match(/aria-label="Marked completed">X/g) || []).length, 4);
+  assert.equal((publicProgress.match(/aria-label="Marked completed">X/g) || []).length, 5);
   assert.doesNotMatch(publicProgress, /type="checkbox"|Save achievement progress/);
   assert.match(publicProgress, /Not marked completed/);
   assert.match(publicProgress, /Not applicable/);
   assert.equal((await post(progressPath, { csrf: otherToken, progress_form: '1', completed: 'sunspire:0' }, other.cookie)).status, 404);
   assert.equal((await post(progressPath, { csrf: token, progress_form: '1' }, owner.cookie)).status, 303);
   assert.doesNotMatch((await get(profile)).text, /aria-label="Marked completed">X/);
+  assert.deepEqual(JSON.parse(db.prepare('SELECT completed FROM character_trial_progress WHERE character_id=?').get(characterId).completed), ['blackrose-prison:4', 'vateshran-hollows:4']);
   assert.match(publicPage.text, /Revised/);
   assert.match(publicPage.text, /Character-specific/);
   assert.match(publicPage.text, /Discord: &lt;discord-name&gt;/);
@@ -114,7 +128,6 @@ async function exerciseAchievements(request, region) {
   assert.match(gearPage, /<h3>Back bar<\/h3><p>Alpha <b>1<\/b><\/p><p>Beta <b>1<\/b><\/p>/);
   assert.equal((await post(`${profile}/equipment/delete`, { csrf: token, slot: 'Front main hand' }, owner.cookie)).status, 303);
   assert.equal((await post(`${profile}/equipment`, { csrf: token, slot: 'Front off hand', name: 'Shield' }, owner.cookie)).status, 303);
-  const characterId = profile.split('/').pop();
   const otherCharacter = { ...character, csrf: otherToken, name: 'Other hero', account_name: '@other', is_public: '1' };
   const otherProfile = (await post('/characters/new', otherCharacter, other.cookie)).location;
   const otherId = otherProfile.split('/').pop();
@@ -506,7 +519,7 @@ test('local achievement and recruitment workflows enforce privacy and ownership'
   t.after(() => { server.close(); db.close(); });
   const origin = `http://127.0.0.1:${server.address().port}`;
   const request = (path, options) => fetch(origin + path, options);
-  await exerciseAchievements(request, 'NA');
+  await exerciseAchievements(request, 'NA', db);
   await exerciseRecruitment(request, db);
   await exerciseMessages(request);
   await exerciseReporting(request, db, 'NA');
@@ -570,7 +583,7 @@ test('Pages Worker achievement and recruitment workflows enforce privacy and own
   const privacy = await request('/privacy');
   assert.equal(privacy.status, 200);
   assert.match(await privacy.text(), /not end-to-end encrypted/);
-  await exerciseAchievements(request, 'North America');
+  await exerciseAchievements(request, 'North America', db);
   await exerciseRecruitment(request, db);
   await exerciseMessages(request);
   await exerciseReporting(request, db, 'North America');
