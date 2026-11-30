@@ -221,9 +221,36 @@ managed host for permanent beta and production deployments.
 The live beta is deployed at:
 <https://tamriel-community.pages.dev/>
 
-It uses a Cloudflare Pages Worker and D1 database. Deploy with:
+It uses a Cloudflare Pages Worker and remote D1 database. Migrations through
+`0014_guild_bookmarks.sql` have been applied to the live database. These were
+applied explicitly rather than tracked by Wrangler's migration registry; do not
+replay the initial schema against it. Check the current schema and migration
+history before applying a new additive migration.
 
-```sh
-npx wrangler d1 execute tamriel-community-beta --remote --file=migrations/0001_initial.sql
-npx wrangler pages deploy dist --project-name=tamriel-community --branch=main
+On Windows, deploy the already-migrated worker with:
+
+```powershell
+wrangler.cmd pages deploy dist --project-name tamriel-community --branch main
 ```
+
+The Pages production deployment branch is `main`; this does not merge source
+commits into the Git `main` branch.
+
+### Recovery
+
+Cloudflare [D1 Time Travel](https://developers.cloudflare.com/d1/reference/time-travel/)
+provides automatically created point-in-time recovery bookmarks: up to seven
+days on the Workers Free plan or 30 days on Paid. On November 29, 2026,
+`wrangler.cmd d1 time-travel info tamriel-community-beta` successfully returned
+a current bookmark and `d1 list` identified the production backend. A separate
+disposable D1 database was restored to a bookmark after modifying a test row;
+the original value was verified and the disposable database deleted. No live
+data was restored or copied.
+
+Before a migration, record a current bookmark and UTC time in an access-controlled
+operator log. Restoring is destructive, cancels in-flight queries, and overwrites
+the live database; it must not be used as a test against live data. Follow
+Cloudflare's documented restore procedure during a real incident and preserve
+the undo bookmark returned by the command. Repeat recovery drills on isolated
+non-production databases with disposable data. Longer retention and a separate
+encrypted export strategy remain to be established.
