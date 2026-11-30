@@ -69,7 +69,7 @@ const staffUpdateSql = `INSERT INTO staff_access (user_id, rank, manage_users, r
 
 function layout(title, body, session) {
   return `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><meta name="theme-color" content="#101413"><title>${esc(title)} · Tamriel Community</title><link rel="stylesheet" href="/style.css"></head><body>
-  <header class="topbar"><a class="brand" href="/">✦ <span>TAMRIEL <b>COMMUNITY</b></span></a><nav aria-label="Main navigation"><a href="/characters">Armory</a><a href="/guilds">Guilds</a><a href="/events">Events</a><a href="/groups">Groups</a>${session ? `<a href="/messages">Messages <span aria-label="${session.unread} unread messages">(${session.unread})</span></a><a href="/applications">Applications</a><a href="/recruitment">Recruitment</a>${session.can_manage_users ? '<a href="/admin">Admin</a>' : ''}<a href="/dashboard">My account</a>` : '<a href="/login">Sign in</a><a class="nav-button" href="/register">Join</a>'}</nav></header>
+  <header class="topbar"><a class="brand" href="/">✦ <span>TAMRIEL <b>COMMUNITY</b></span></a><nav aria-label="Main navigation"><a href="/characters">Armory</a><a href="/guilds">Guilds</a><a href="/events">Events</a><a href="/groups">Groups</a>${session ? `<a href="/messages">Messages <span aria-label="${session.unread} unread messages">(${session.unread})</span></a><a href="/applications">Applications</a><a href="/guild-bookmarks">Saved guilds</a><a href="/recruitment">Recruitment</a>${session.can_manage_users ? '<a href="/admin">Admin</a>' : ''}<a href="/dashboard">My account</a>` : '<a href="/login">Sign in</a><a class="nav-button" href="/register">Join</a>'}</nav></header>
   <main>${body}</main><footer><span>✦ TAMRIEL COMMUNITY</span><p>An independent community project. Not affiliated with or endorsed by ZeniMax Online Studios or Bethesda. Profiles and guild listings are user-submitted.</p><p><a href="/guidelines">Community guidelines</a> · <a href="/art-credits">Art credits</a>${session ? ' · <a href="/report">Report content</a> · <a href="/account">Account settings</a> · <a href="/account/delete">Delete account</a>' : ''}${session?.is_moderator ? ' · <a href="/moderation">Moderation</a>' : ''}${session?.can_manage_users ? ' · <a href="/admin">Administration</a>' : ''}</p></footer></body></html>`;
 }
 
@@ -230,6 +230,13 @@ function showcasesHtml(characterId, entries, editable, session) {
     return `<section><div class="section-title"><div><span class="eyebrow">YOUR JOURNEY</span><h2>${label}</h2></div></div><p class="muted">Manually entered and unverified. Reported scope may be account-wide; entries follow this character's privacy setting and are not proof of ownership or progress.</p><div class="details-grid">${cards || notice(`No ${item} added yet.`)}</div>${editable ? `<details class="panel"><summary>Add ${item}</summary>${form({}, base)}</details>` : ''}</section>`;
   }).join('');
 }
+function guildBookmarkForm(guildId, saved, session) {
+  return `<form method="post" action="/guild-bookmarks/${guildId}/${saved ? 'remove' : 'add'}">${csrf(session)}<button class="button secondary">${saved ? 'Remove bookmark' : 'Bookmark guild'}</button></form>`;
+}
+function guildBookmarksPage(bookmarks, session) {
+  const cards = bookmarks.map(g => `<article class="panel"><h3>${g.is_public ? `<a href="/guilds/${g.id}">${esc(g.name)}</a>` : 'Unavailable guild'}</h3>${g.is_public ? `<p>${esc(g.platform)} · ${esc(g.region)}</p>` : '<p>This listing is no longer public.</p>'}${guildBookmarkForm(g.id, true, session)}</article>`).join('');
+  return `${pageTitle('TAMRIEL GUILDS', 'Saved guilds.', 'Your bookmarks are private.')}<p class="muted">You can save up to 100 guilds. Unpublished listings appear without their details until public again; you can remove them here.</p><div class="details-grid">${cards || notice('No saved guilds yet.')}</div>`;
+}
 function guildHouse(g) {
   if (!g.house_name && !g.house_visit) return '';
   return `<section><h3>Guild house</h3>${g.house_name ? `<p>${esc(g.house_name)}</p>` : ''}${g.house_visit ? `<p class="preserve">${esc(g.house_visit)}</p>` : ''}<p class="muted">Visit details are provided by the guild owner and are not verified.</p></section>`;
@@ -378,7 +385,7 @@ export default {
         return response('My applications', `${pageTitle('TAMRIEL GUILDS', 'My applications.', 'Apply to a public guild and check your application status.')}<div class="details-grid">${cards || notice('No applications yet.')}</div><h2>Apply to a guild</h2>${form}`, session);
       }
       if (method === 'GET' && path === '/account/delete' && session) {
-        return response('Delete account', `${pageTitle('ACCOUNT', 'Delete your account?', 'This cannot be undone.')}<div class="panel"><p>This permanently deletes your account, sessions, characters, builds, equipment, achievements, crafting and collection showcases, guild listings, groups, events, registrations and applications. Applications and registrations submitted to your guilds, groups and events will also be deleted. Messages you sent or received will be deleted, including from other users' inboxes; reports involving your account will also be deleted.</p><form method="post" action="/account/delete" class="form-grid">${csrf(session)}${field('confirmation', 'Type DELETE to confirm', '', { required: true })}<div class="actions"><button class="button">Permanently delete account</button><a class="button secondary" href="/dashboard">Cancel</a></div></form></div>`, session);
+        return response('Delete account', `${pageTitle('ACCOUNT', 'Delete your account?', 'This cannot be undone.')}<div class="panel"><p>This permanently deletes your account, sessions, characters, builds, equipment, achievements, crafting and collection showcases, guild bookmarks, guild listings, groups, events, registrations and applications. Applications and registrations submitted to your guilds, groups and events will also be deleted. Messages you sent or received will be deleted, including from other users' inboxes; reports involving your account will also be deleted.</p><form method="post" action="/account/delete" class="form-grid">${csrf(session)}${field('confirmation', 'Type DELETE to confirm', '', { required: true })}<div class="actions"><button class="button">Permanently delete account</button><a class="button secondary" href="/dashboard">Cancel</a></div></form></div>`, session);
       }
       if (method === 'GET' && path === '/account' && session) return response('Account settings', `${pageTitle('ACCOUNT', 'Account settings.', 'Choose what you share on your character profiles.')}<form class="panel form-grid" method="post" action="/account">${csrf(session)}${field('discord', 'Public Discord name (optional)', session.discord)}<p class="muted full">Displayed on all your public character profiles. Leave blank to hide it. Private profiles remain private.</p><button class="button">Save settings</button></form><p><a href="/account/recovery">Manage recovery code</a></p>`, session);
       if (method === 'GET' && path === '/recruitment' && session) {
@@ -540,6 +547,13 @@ export default {
         return response('Guild search', `${pageTitle('TAMRIEL GUILDS', 'Find your community.', 'Search community-submitted guild profiles.')}<form class="filters panel" method="get">${field('q', 'Guild name', q)}${select('platform', 'Platform', guildPlatforms, platform, true)}${select('region', 'Region', regions, region, true)}${select('alliance', 'Alliance', alliances, alliance, true)}${select('focus', 'Guild focus', guildFocuses, focus, true)}${select('recruitment', 'Recruitment', recruitment, recruitmentStatus, true)}<button class="button">Search guilds</button></form><div class="section-title"><h2>Guilds</h2><p>Showing up to 100 public listings</p></div><div class="guild-list">${cards || notice('No guilds match this search.')}</div><div class="actions">${session ? '<a class="button" href="/guilds/new">Add guild</a>' : '<a class="button" href="/register">Create an account to add a guild</a>'}</div>`, session);
       }
       if (method === 'GET' && path === '/guilds/new' && session) return response('Add guild', `${pageTitle('TAMRIEL GUILDS', 'Add your guild.', 'Create a public, community-submitted guild profile.')}${guildForm({}, session, '/guilds/new')}`, session);
+      if (method === 'GET' && path === '/guild-bookmarks') {
+        if (!session) return errorResponse(401, 'Sign in to view your bookmarks.', session);
+        const bookmarks = await env.DB.prepare(`SELECT g.id, g.is_public, CASE WHEN g.is_public=1 THEN g.name END AS name,
+          CASE WHEN g.is_public=1 THEN g.platform END AS platform, CASE WHEN g.is_public=1 THEN g.region END AS region
+          FROM guild_bookmarks b JOIN guilds g ON g.id=b.guild_id WHERE b.user_id=? ORDER BY b.created DESC, g.id`).bind(session.id).all();
+        return response('Saved guilds', guildBookmarksPage(bookmarks.results, session), session);
+      }
       const guildMatch = path.match(/^\/guilds\/([a-f0-9-]+)(?:\/(.*))?$/);
       if (guildMatch) {
         const g = await env.DB.prepare('SELECT * FROM guilds WHERE id = ?').bind(guildMatch[1]).first();
@@ -551,7 +565,9 @@ export default {
           const accent = /^#[0-9a-f]{6}$/i.test(g.accent) ? g.accent : '#d8b77c';
           const owner = session && g.owner_id === session.id;
           const discordUrl = safeHttpUrl(g.discord), websiteUrl = safeHttpUrl(g.website);
-          return response(g.name, `<a class="back" href="/guilds">← All guilds</a><section class="guild-profile" style="--guild-accent:${esc(accent)}"><div class="guild-banner"><div class="guild-emblem large">${esc(g.name[0]?.toUpperCase())}</div><div><span class="eyebrow">COMMUNITY-SUBMITTED GUILD</span><h1>${esc(g.name)}</h1><p>${esc(g.platform)} · ${esc(g.region)} · ${esc(g.alliance)}</p></div></div><div class="guild-stats"><article><span>Members</span><strong>${g.member_count}</strong></article><article><span>Recruitment</span><strong>${esc(g.recruitment)}</strong></article><article><span>Activity</span><strong>${esc(g.activity)}</strong></article><article><span>Minimum CP</span><strong>${g.min_cp}</strong></article></div><div class="guild-body"><article class="panel"><h2>About</h2><p class="preserve">${esc(g.description || 'No description provided.')}</p><div class="tag-list">${tags}</div>${guildHouse(g)}</article><aside class="panel"><h3>Guild details</h3><p>Language: ${esc(g.language)}</p><p>Beginner friendly: ${g.beginner_friendly ? 'Yes' : 'No'}</p><p>Voice chat: ${g.voice_required ? 'Required' : 'Not required'}</p>${discordUrl ? `<p><a href="${esc(discordUrl)}" rel="nofollow noopener" target="_blank">Discord invitation ↗</a></p>` : ''}${websiteUrl ? `<p><a href="${esc(websiteUrl)}" rel="nofollow noopener" target="_blank">Guild website ↗</a></p>` : ''}<p class="muted">Updated ${stamp(g.updated)} · Community-submitted</p></aside></div>${owner ? `<div class="actions"><a class="button secondary" href="/guilds/${g.id}/edit">Edit guild</a></div>` : `<div class="actions"><a class="button secondary" href="/messages/compose?guild=${g.id}">Message guild owner</a></div>`}</section>`, session);
+          const bookmark = session && g.is_public && !owner
+            ? guildBookmarkForm(g.id, !!await env.DB.prepare('SELECT 1 FROM guild_bookmarks WHERE user_id=? AND guild_id=?').bind(session.id, g.id).first(), session) : '';
+          return response(g.name, `<a class="back" href="/guilds">← All guilds</a><section class="guild-profile" style="--guild-accent:${esc(accent)}"><div class="guild-banner"><div class="guild-emblem large">${esc(g.name[0]?.toUpperCase())}</div><div><span class="eyebrow">COMMUNITY-SUBMITTED GUILD</span><h1>${esc(g.name)}</h1><p>${esc(g.platform)} · ${esc(g.region)} · ${esc(g.alliance)}</p></div></div><div class="guild-stats"><article><span>Members</span><strong>${g.member_count}</strong></article><article><span>Recruitment</span><strong>${esc(g.recruitment)}</strong></article><article><span>Activity</span><strong>${esc(g.activity)}</strong></article><article><span>Minimum CP</span><strong>${g.min_cp}</strong></article></div><div class="guild-body"><article class="panel"><h2>About</h2><p class="preserve">${esc(g.description || 'No description provided.')}</p><div class="tag-list">${tags}</div>${guildHouse(g)}</article><aside class="panel"><h3>Guild details</h3><p>Language: ${esc(g.language)}</p><p>Beginner friendly: ${g.beginner_friendly ? 'Yes' : 'No'}</p><p>Voice chat: ${g.voice_required ? 'Required' : 'Not required'}</p>${discordUrl ? `<p><a href="${esc(discordUrl)}" rel="nofollow noopener" target="_blank">Discord invitation ↗</a></p>` : ''}${websiteUrl ? `<p><a href="${esc(websiteUrl)}" rel="nofollow noopener" target="_blank">Guild website ↗</a></p>` : ''}<p class="muted">Updated ${stamp(g.updated)} · Community-submitted</p>${bookmark}</aside></div>${owner ? `<div class="actions"><a class="button secondary" href="/guilds/${g.id}/edit">Edit guild</a></div>` : `<div class="actions"><a class="button secondary" href="/messages/compose?guild=${g.id}">Message guild owner</a></div>`}</section>`, session);
         }
         if (method === 'GET' && tail === 'edit' && session && g.owner_id === session.id) {
           const focusRows = await env.DB.prepare('SELECT focus FROM guild_focuses WHERE guild_id = ?').bind(g.id).all();
@@ -911,6 +927,20 @@ export default {
             optional(params, 'rotation', 4000), optional(params, 'strategy', 4000), optional(params, 'notes', 4000),
             new Date().toISOString(), b.id, c.id).run();
           return redirect(`/characters/${c.id}/builds/${b.id}`);
+        }
+        const bookmarkAction = path.match(/^\/guild-bookmarks\/([a-f0-9-]+)\/(add|remove)$/);
+        if (bookmarkAction) {
+          const [, id, action] = bookmarkAction;
+          if (action === 'remove') {
+            await env.DB.prepare('DELETE FROM guild_bookmarks WHERE user_id=? AND guild_id=?').bind(session.id, id).run();
+            return redirect('/guild-bookmarks');
+          }
+          const result = await env.DB.prepare(`INSERT INTO guild_bookmarks (user_id, guild_id, created)
+            SELECT ?, id, ? FROM guilds WHERE id=? AND is_public=1 AND owner_id!=?
+            AND (SELECT COUNT(*) FROM guild_bookmarks WHERE user_id=?)<100
+            ON CONFLICT(user_id, guild_id) DO NOTHING`).bind(session.id, new Date().toISOString(), id, session.id, session.id).run();
+          if (!result.meta.changes && !await env.DB.prepare('SELECT 1 FROM guild_bookmarks b JOIN guilds g ON g.id=b.guild_id WHERE b.user_id=? AND b.guild_id=? AND g.is_public=1').bind(session.id, id).first()) return errorResponse(400, 'Guild is unavailable or your bookmark limit is reached.', session);
+          return redirect(`/guilds/${id}`);
         }
         if (path === '/guilds/new') {
           const id = crypto.randomUUID();

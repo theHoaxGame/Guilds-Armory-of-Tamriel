@@ -4,6 +4,7 @@ const assert = require('node:assert/strict');
 const http = require('node:http');
 const fs = require('node:fs');
 const path = require('node:path');
+const crypto = require('node:crypto');
 const { DatabaseSync } = require('node:sqlite');
 const { openDatabase, createApp } = require('./server');
 
@@ -119,7 +120,7 @@ async function exerciseAchievements(request, region) {
   assert.equal((await post('/messages/send', { csrf: token, character_id: otherId, body: 'Private now' }, owner.cookie)).status, 400);
 }
 
-async function exerciseRecruitment(request) {
+async function exerciseRecruitment(request, db) {
   async function get(url, cookie = '') {
     const r = await request(url, { headers: { cookie } });
     return { status: r.status, text: await r.text() };
@@ -139,6 +140,30 @@ async function exerciseRecruitment(request) {
   const guild = await post('/guilds/new', guildData, owner.cookie);
   assert.equal(guild.status, 303);
   const guildId = guild.location.split('/').pop();
+  assert.equal((await get('/guild-bookmarks')).status, 401);
+  assert.match((await get(guild.location, applicant.cookie)).text, /Bookmark guild/);
+  assert.equal((await post(`/guild-bookmarks/${guildId}/add`, { csrf: 'wrong' }, applicant.cookie)).status, 403);
+  assert.equal((await post(`/guild-bookmarks/${guildId}/add`, { csrf: owner.csrf }, owner.cookie)).status, 400);
+  assert.equal((await post(`/guild-bookmarks/${guildId}/add`, { csrf: applicant.csrf }, applicant.cookie)).status, 303);
+  assert.equal((await post(`/guild-bookmarks/${guildId}/add`, { csrf: applicant.csrf }, applicant.cookie)).status, 303);
+  const ownerId = db.prepare('SELECT id FROM users WHERE username=?').get('recruiter').id;
+  const applicantId = db.prepare('SELECT id FROM users WHERE username=?').get('applicant').id;
+  const temporaryGuilds = [];
+  for (let i = 0; i < 100; i++) {
+    const id = crypto.randomUUID();
+    temporaryGuilds.push(id);
+    db.prepare('INSERT INTO guilds (id, owner_id, name, platform, region, alliance, updated) VALUES (?, ?, ?, ?, ?, ?, ?)').run(id, ownerId, `Bookmark limit ${id}`, 'PC/Mac', 'North America', 'Aldmeri Dominion', new Date().toISOString());
+    if (i < 99) db.prepare('INSERT INTO guild_bookmarks (user_id, guild_id, created) VALUES (?, ?, ?)').run(applicantId, id, new Date().toISOString());
+  }
+  assert.equal((await post(`/guild-bookmarks/${temporaryGuilds[99]}/add`, { csrf: applicant.csrf }, applicant.cookie)).status, 400);
+  assert.equal((await post(`/guild-bookmarks/${guildId}/add`, { csrf: applicant.csrf }, applicant.cookie)).status, 303);
+  for (const id of temporaryGuilds) {
+    db.prepare('DELETE FROM guild_bookmarks WHERE user_id=? AND guild_id=?').run(applicantId, id);
+    db.prepare('DELETE FROM guilds WHERE id=?').run(id);
+  }
+  assert.match((await get('/guild-bookmarks', applicant.cookie)).text, /Recruiting guild/);
+  assert.doesNotMatch((await get('/guild-bookmarks', outsider.cookie)).text, /Recruiting guild/);
+  assert.match((await get(guild.location, applicant.cookie)).text, /Remove bookmark/);
   const housePage = await get(guild.location);
   assert.match(housePage.text, /Guild house/);
   assert.match(housePage.text, /&lt;House&gt;/);
@@ -200,6 +225,14 @@ async function exerciseRecruitment(request) {
   assert.equal((await get(guild.location)).status, 404);
   assert.equal((await get(guild.location, outsider.cookie)).status, 404);
   assert.match((await get(guild.location, owner.cookie)).text, /&lt;House&gt;/);
+  const savedPrivate = (await get('/guild-bookmarks', applicant.cookie)).text;
+  assert.match(savedPrivate, /Unavailable guild/);
+  assert.doesNotMatch(savedPrivate, /Recruiting guild|&lt;House&gt;/);
+  assert.equal((await post(`/guild-bookmarks/${guildId}/add`, { csrf: outsider.csrf }, outsider.cookie)).status, 400);
+  assert.equal((await post(`/guild-bookmarks/${guildId}/remove`, { csrf: outsider.csrf }, outsider.cookie)).status, 303);
+  assert.match((await get('/guild-bookmarks', applicant.cookie)).text, /Unavailable guild/);
+  assert.equal((await post(`/guild-bookmarks/${guildId}/remove`, { csrf: applicant.csrf }, applicant.cookie)).status, 303);
+  assert.doesNotMatch((await get('/guild-bookmarks', applicant.cookie)).text, /Unavailable guild/);
   assert.equal((await get(`/messages/compose?guild=${guildId}`, applicant.cookie)).status, 404);
   assert.equal((await post('/messages/send', { csrf: applicant.csrf, guild_id: guildId, body: 'Private guild' }, applicant.cookie)).status, 400);
   assert.equal((await post('/report', { csrf: applicant.csrf, target: guild.location, reason: 'Private guild' }, applicant.cookie)).status, 404);
@@ -364,7 +397,7 @@ test('local achievement and recruitment workflows enforce privacy and ownership'
   const origin = `http://127.0.0.1:${server.address().port}`;
   const request = (path, options) => fetch(origin + path, options);
   await exerciseAchievements(request, 'NA');
-  await exerciseRecruitment(request);
+  await exerciseRecruitment(request, db);
   await exerciseMessages(request);
   await exerciseReporting(request, db, 'NA');
 });
@@ -384,6 +417,7 @@ test('Pages Worker achievement and recruitment workflows enforce privacy and own
   db.exec(fs.readFileSync(path.join(__dirname, 'migrations', '0011_content_reports.sql'), 'utf8'));
   db.exec(fs.readFileSync(path.join(__dirname, 'migrations', '0012_guild_houses.sql'), 'utf8'));
   db.exec(fs.readFileSync(path.join(__dirname, 'migrations', '0013_character_showcases.sql'), 'utf8'));
+  db.exec(fs.readFileSync(path.join(__dirname, 'migrations', '0014_guild_bookmarks.sql'), 'utf8'));
   t.after(() => db.close());
   const env = {
     DB: {
@@ -417,7 +451,7 @@ test('Pages Worker achievement and recruitment workflows enforce privacy and own
   const worker = (await import(`data:text/javascript;base64,${Buffer.from(source).toString('base64')}`)).default;
   const request = (url, options) => worker.fetch(new Request(`https://example.test${url}`, options), env);
   await exerciseAchievements(request, 'North America');
-  await exerciseRecruitment(request);
+  await exerciseRecruitment(request, db);
   await exerciseMessages(request);
   await exerciseReporting(request, db, 'North America');
 

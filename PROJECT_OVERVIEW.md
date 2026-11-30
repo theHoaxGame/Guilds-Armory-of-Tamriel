@@ -76,8 +76,8 @@ patch notes before balancing, set, skill or update-sensitive data is published.
 - Advanced character/build comparison and achievement/crafting/collection catalogs.
   Basic side-by-side character comparison and unverified manual achievement,
   crafting and collection showcases are available.
-- Discussion boards, push notifications, follows and bookmarks (a basic
-  private inbox and page-load unread count exist).
+- Discussion boards, push notifications and follows (a basic private inbox,
+  page-load unread count and private guild bookmarks exist).
 - Image uploads, moderation enforcement and email recovery (single-use
   recovery codes, website staff ranks, and reports for messages and public
   profiles exist, but require a staffed operational process).

@@ -74,6 +74,10 @@ other recruitment workflows are not implemented.
 Guild owners can optionally enter a house name and visit instructions on their
 guild profile. These details follow the guild's public/private setting, are
 unverified, and do not initiate in-game travel.
+Signed-in users can privately bookmark up to 100 public guilds. If a bookmarked
+guild becomes private, its details are hidden and the bookmark can still be
+removed; it reappears if the guild is published again. Bookmarks are removed
+when the account or guild is deleted.
 Guild owners can create, edit and delete events, and signed-in users can register
 with a role or cancel. Capacity-based waitlist positions update automatically;
 no notifications are sent. Times are entered and displayed in UTC. Event
@@ -104,7 +108,8 @@ be reviewed. Reviewers can mark reports reviewed or dismissed, but these
 actions do not enforce restrictions, and moderators cannot review reports
 involving themselves. Users can also report a public character, guild, or group using the footer's
 **Report content** link. Character reports capture a profile summary, not all
-gear, builds or achievements; guild and group reports capture the description.
+gear, builds, achievements, crafting or collections; guild and group reports
+capture the description, not guild-house instructions.
 Reports can outlive deleted listings but are deleted if either account is
 deleted. Enforcement tools and a staffed review process remain incomplete.
 Reports can contain private text: restrict database access and moderator roles
