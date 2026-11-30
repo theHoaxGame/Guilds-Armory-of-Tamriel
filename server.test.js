@@ -54,6 +54,17 @@ test('official art routes are allowlisted and credits are public', async t => {
   assert.equal((await fetch(origin + '/assets/eso/SECRET.txt')).status, 404);
 });
 
+test('health route reports database readiness', async t => {
+  const db = openDatabase(':memory:');
+  const server = http.createServer(createApp(db));
+  await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
+  t.after(() => { server.close(); db.close(); });
+  const origin = `http://127.0.0.1:${server.address().port}`;
+  const response = await fetch(origin + '/health');
+  assert.equal(response.status, 200);
+  assert.deepEqual(await response.json(), { status: 'ok', database: 'ready' });
+});
+
 test('database records persist after reopening', t => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'tamriel-armory-test-'));
   t.after(() => fs.rmSync(dir, { recursive: true, force: true }));

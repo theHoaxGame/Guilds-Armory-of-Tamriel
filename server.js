@@ -255,6 +255,11 @@ function createApp(db, config = {}) {
       if (req.method === 'GET' && p === '/style.css') {
         res.writeHead(200, { 'Content-Type': 'text/css; charset=utf-8', 'X-Content-Type-Options': 'nosniff' }); return res.end(fs.readFileSync(path.join(__dirname, 'style.css')));
       }
+      if (req.method === 'GET' && p === '/health') {
+        res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store' });
+        db.prepare('SELECT 1').get();
+        return res.end(JSON.stringify({ status: 'ok', database: 'ready' }));
+      }
       if (req.method === 'GET' && p.startsWith('/assets/eso/')) {
         const assets = new Map([
           ['/assets/eso/ESO_2025KeyArt.jpg', ['image/jpeg', 'ESO_2025KeyArt.jpg']],

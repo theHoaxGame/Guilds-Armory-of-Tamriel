@@ -1,0 +1,192 @@
+# Assets and Deployment Manifest
+
+This manifest defines what the beta needs before public deployment. It does not
+represent third-party endorsement or permission to reuse third-party data.
+
+## 1. Repository assets already included
+
+### Official ESO Creator Resources
+
+Source:
+<https://www.elderscrollsonline.com/en-us/community>
+
+The 2025 ESO Creator Resources package provided directly to the project is
+stored under `public/eso`:
+
+- `ESO_2025KeyArt.jpg`: homepage atmosphere and art-credit preview.
+- `StoneTexture_BG.jpg`: subtle dark background texture.
+- `ESO_Primary_Wordmark.png`: approved wordmark asset.
+- `ESO_lockup_darkbg.png`: official lockup for approved attribution contexts.
+
+Rules:
+
+- Keep visible unofficial/not-endorsed wording.
+- Do not use ESO branding as the Tamriel Guilds or Tamriel Armory primary logo.
+- Do not imply that ZeniMax, Bethesda or ESO operates or verifies the platform.
+- Keep the official 2025 Brand Guide as the authority for clear-space, contrast,
+  lockups and approved use. Re-check it before expanding or commercializing use.
+- Replace 2025 artwork when the team chooses to use a later creator package.
+
+### Original platform assets
+
+Required before public beta:
+
+- Tamriel Guilds wordmark and icon.
+- Tamriel Armory wordmark and icon.
+- Guild emblem placeholders and upload fallback.
+- Character avatar placeholders.
+- Event, trial, dungeon, PvP and role icons.
+- Open Graph social-preview image.
+- Favicon and mobile app icon.
+- Empty/error/loading illustrations.
+- PWA manifest if mobile installation is requested.
+- Legal notice, privacy notice and cookie notice design.
+
+All original assets should be versioned in `public/` or a CDN and identified
+with a source, license and creation date.
+
+## 2. External ESO and community resources
+
+### Update and patch-source hierarchy
+
+1. Official ESO patch notes and official ESO Community resources.
+2. ESO-Hub for cross-reference, build navigation and set/skill exploration.
+3. UESP for lore and older long-standing reference; verify anything current
+   against official patch notes.
+4. Hyperioxes for current build presentation concepts and patch labels.
+5. AlcastHQ for role/class navigation concepts and public build examples.
+
+No third-party text, artwork or build tables should be copied without a
+published license or written permission. Store independent wording and original
+game-mechanic data structures instead.
+
+### Community and integration references
+
+- ESO official Community: <https://www.elderscrollsonline.com/en-us/community>
+- ESO-Hub: <https://eso-hub.com/>
+- ESO-Hub builds: <https://eso-hub.com/en/builds>
+- ESO-Hub sets: <https://eso-hub.com/en/sets>
+- ESO-Hub skillbook: <https://eso-hub.com/en/skills>
+- UESP ESO: <https://en.uesp.net/wiki/Online:Main_Page>
+- ESO Logs: <https://www.esologs.com/api/docs>
+- ESOUI: <https://www.esoui.com/addons.php>
+- ESO add-on terms:
+  <https://account.elderscrollsonline.com/en-us/add-on-terms>
+- ESO add-on Lua reference and community usage:
+  <https://esodecoded.com/dev/api>
+
+ESO data integrations require a license, permission or terms review as
+applicable. No official public character API or automatic synchronization
+should be claimed.
+
+## 3. Updateable game-data model
+
+Create versioned records for:
+
+- ESO game version and patch increment
+- DLC/chapter and season
+- Platform and region
+- Classes and subclasses
+- Races
+- Alliances
+- Skill lines and morphs
+- Champion disciplines and stars
+- Mundus stones
+- Items and quality levels
+- Sets and bonus thresholds
+- Armor, weapon and jewelry slots
+- Traits and enchantments
+- Buff/debuff names and effects
+- Consumables
+- Achievements and account/character scope
+- Source URL or licensed feed
+- Source retrieval date
+- Data publication date
+- Verification state
+
+Every build or profile field must show whether it is:
+
+- Live
+- Imported
+- User-submitted
+- Manually configured
+- Community-verified
+- Officially verified
+
+## 4. Runtime deployment assets
+
+Required:
+
+- A domain and DNS zone for beta and production.
+- An HTTPS reverse proxy or managed certificate.
+- A persistent volume or managed SQLite-compatible backup location.
+- Container registry or a provider that builds from the repository.
+- Environment variables from `.env.example`.
+- Daily database backup and restore testing.
+- Monitoring and uptime checks for `/health`.
+- Error monitoring.
+- Privacy, abuse, moderation and data-retention policy pages.
+- Bot, spam and login protection.
+- Email provider for verification and password recovery.
+- Image upload storage and antivirus/sanitization policy.
+- CAPTCHA or equivalent abuse protection when traffic warrants it.
+- Cookie and privacy disclosures.
+
+Optional beta integrations:
+
+- ESO Logs OAuth client credentials
+- External data CDN
+- Observability and log aggregation
+- Analytics with consent
+- Status page
+- Transactional email templates
+- CDN image transformation
+- Object storage for future guild images
+
+## 5. Secrets and credentials
+
+Do not commit:
+
+- Database credentials
+- ESO Logs OAuth secrets
+- Email provider credentials
+- Discord bot tokens
+- Session signing secrets
+- Upload-provider keys
+- Analytics private keys
+- Hosting credentials
+
+Use environment variables or the hosting provider's secret manager. `.env`
+must remain local and is not committed.
+
+## 6. Beta launch checklist
+
+- Replace the beta origin in `.env` and set `PUBLIC_ORIGIN`.
+- Set `SECURE_COOKIES=1` behind HTTPS.
+- Attach the persistent `/data` volume.
+- Back up and restore a database snapshot.
+- Configure DNS, HTTPS and domain forwarding.
+- Configure password-reset email.
+- Enable login, registration and upload abuse limits.
+- Add privacy, terms and community-guidelines routes.
+- Verify public/private profile authorization in a deployed environment.
+- Test search and profile/share URLs.
+- Add monitoring for `/health`.
+- Add CSP, security headers and cookie testing.
+- Test desktop and mobile visual layouts.
+- Verify uploaded assets and SVG sanitization.
+- Mark every beta build and external statistic with source/version metadata.
+- Publish a limitations page that explicitly says no game synchronization exists.
+- Provide moderation and report workflow.
+- Keep the beta closed or rate-limited until abuse controls are ready.
+
+## 7. Container beta launch
+
+Copy `.env.example` to `.env`, set the public HTTPS origin, then run:
+
+```sh
+docker compose up --build -d
+curl https://your-beta.example.org/health
+```
+
+Before public DNS launch, test the container at an approved staging hostname.
