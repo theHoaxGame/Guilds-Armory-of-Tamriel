@@ -117,10 +117,19 @@ async function exerciseRecruitment(request) {
     accounts.push({ cookie: account.cookie, csrf: page.text.match(/name="csrf" value="([^"]+)"/)[1] });
   }
   const [owner, applicant, outsider] = accounts;
-  const guildData = { csrf: owner.csrf, name: 'Recruiting guild', platform: 'PC/Mac', region: 'North America', alliance: 'Aldmeri Dominion', activity: 'Active', recruitment: 'Open', language: 'English', is_public: '1' };
+  const guildData = { csrf: owner.csrf, name: 'Recruiting guild', platform: 'PC/Mac', region: 'North America', alliance: 'Aldmeri Dominion', activity: 'Active', recruitment: 'Open', language: 'English', is_public: '1', house_name: '<House>', house_visit: 'Visit <owner>\nAsk first' };
   const guild = await post('/guilds/new', guildData, owner.cookie);
   assert.equal(guild.status, 303);
   const guildId = guild.location.split('/').pop();
+  const housePage = await get(guild.location);
+  assert.match(housePage.text, /Guild house/);
+  assert.match(housePage.text, /&lt;House&gt;/);
+  assert.match(housePage.text, /Visit &lt;owner&gt;\nAsk first/);
+  assert.match(housePage.text, /not verified/);
+  assert.equal((await post(`${guild.location}/edit`, { ...guildData, csrf: outsider.csrf, house_name: 'Stolen' }, outsider.cookie)).status, 404);
+  assert.equal((await post(`${guild.location}/edit`, { ...guildData, house_visit: 'x'.repeat(2001) }, owner.cookie)).status, 400);
+  assert.equal((await post(`${guild.location}/edit`, { ...guildData, house_name: 'Updated house' }, owner.cookie)).status, 303);
+  assert.match((await get(guild.location)).text, /Updated house/);
   assert.match((await get(guild.location, applicant.cookie)).text, /Message guild owner/);
   assert.doesNotMatch((await get(guild.location, owner.cookie)).text, /Message guild owner/);
   assert.equal((await get(`/messages/compose?guild=${guildId}`, owner.cookie)).status, 404);
@@ -170,6 +179,9 @@ async function exerciseRecruitment(request) {
   assert.match((await get('/events/mine', outsider.cookie)).text, /Registered/);
   assert.equal((await post(`${event.location}/delete`, { csrf: outsider.csrf, confirm: '1' }, outsider.cookie)).status, 404);
   assert.equal((await post(`${guild.location}/edit`, { ...guildData, is_public: '0' }, owner.cookie)).status, 303);
+  assert.equal((await get(guild.location)).status, 404);
+  assert.equal((await get(guild.location, outsider.cookie)).status, 404);
+  assert.match((await get(guild.location, owner.cookie)).text, /&lt;House&gt;/);
   assert.equal((await get(`/messages/compose?guild=${guildId}`, applicant.cookie)).status, 404);
   assert.equal((await post('/messages/send', { csrf: applicant.csrf, guild_id: guildId, body: 'Private guild' }, applicant.cookie)).status, 400);
   assert.equal((await post('/report', { csrf: applicant.csrf, target: guild.location, reason: 'Private guild' }, applicant.cookie)).status, 404);
@@ -352,6 +364,7 @@ test('Pages Worker achievement and recruitment workflows enforce privacy and own
   db.exec(fs.readFileSync(path.join(__dirname, 'migrations', '0009_recovery_codes.sql'), 'utf8'));
   db.exec(fs.readFileSync(path.join(__dirname, 'migrations', '0010_staff_permissions.sql'), 'utf8'));
   db.exec(fs.readFileSync(path.join(__dirname, 'migrations', '0011_content_reports.sql'), 'utf8'));
+  db.exec(fs.readFileSync(path.join(__dirname, 'migrations', '0012_guild_houses.sql'), 'utf8'));
   t.after(() => db.close());
   const env = {
     DB: {

@@ -59,7 +59,7 @@ the site does not validate it. Entries follow the character's public/private
 setting, and the displayed update time is the website entry time, not an
 in-game completion time. There is no achievement catalog or importer.
 
-Guild advertisements, a standalone Discord directory, guild house instructions,
+Guild advertisements, a standalone Discord directory,
 crafting, collections, advanced comparison and leaderboards remain incomplete.
 From another player's public character profile, a signed-in user can compare it
 with one of their own characters, including a private one. The basic comparison
@@ -68,6 +68,9 @@ Guild listings support private applications: signed-in users can submit or
 withdraw a pending application, and listing owners can accept or decline it.
 Decisions do not change in-game membership. Officer roles, notifications and
 other recruitment workflows are not implemented.
+Guild owners can optionally enter a house name and visit instructions on their
+guild profile. These details follow the guild's public/private setting, are
+unverified, and do not initiate in-game travel.
 Guild owners can create, edit and delete events, and signed-in users can register
 with a role or cancel. Capacity-based waitlist positions update automatically;
 no notifications are sent. Times are entered and displayed in UTC. Event

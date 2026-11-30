@@ -213,6 +213,9 @@ function openDatabase(filename) {
   for (const [name, type] of buildColumns) {
     if (!db.prepare('PRAGMA table_info(builds)').all().some(column => column.name === name)) db.exec(`ALTER TABLE builds ADD COLUMN ${name} ${type}`);
   }
+  for (const name of ['house_name', 'house_visit']) {
+    if (!db.prepare('PRAGMA table_info(guilds)').all().some(column => column.name === name)) db.exec(`ALTER TABLE guilds ADD COLUMN ${name} TEXT NOT NULL DEFAULT ''`);
+  }
   return db;
 }
 
@@ -361,6 +364,10 @@ function achievementsHtml(characterId, achievements, editable, session) {
   const cards = achievements.map(a => `<article class="panel"><h3>${esc(a.name)}</h3><p>${esc(a.scope)} · Updated ${stamp(a.updated)}</p>${a.notes ? `<p class="preserve">${esc(a.notes)}</p>` : ''}${editable ? `<details><summary>Edit achievement</summary>${form(a, `${base}/${a.id}/edit`)}</details><form method="post" action="${base}/${a.id}/delete">${csrf(session)}<button class="text-button">Remove achievement</button></form>` : ''}</article>`).join('');
   return `<section><div class="section-title"><div><span class="eyebrow">YOUR JOURNEY</span><h2>Achievements</h2></div></div><p class="muted">Manually entered and unverified. Scope is reported by the player; entries follow this character's privacy setting and are not proof of completion.</p><div class="details-grid">${cards || notice('No achievements added yet.')}</div>${editable ? `<details class="panel"><summary>Add achievement</summary>${form({}, base)}</details>` : ''}</section>`;
 }
+function guildHouse(g) {
+  if (!g.house_name && !g.house_visit) return '';
+  return `<section><h3>Guild house</h3>${g.house_name ? `<p>${esc(g.house_name)}</p>` : ''}${g.house_visit ? `<p class="preserve">${esc(g.house_visit)}</p>` : ''}<p class="muted">Visit details are provided by the guild owner and are not verified.</p></section>`;
+}
 function guildForm(g, session, action) {
   const selected = new Set(g.focuses || []);
   return `<form class="panel form-grid" method="post" action="${action}">${csrf(session)}
@@ -376,6 +383,9 @@ function guildForm(g, session, action) {
     ${field('discord', 'Discord invitation', g.discord)}${field('website', 'Website', g.website)}
     ${field('accent', 'Profile accent color', g.accent || '#d8b77c')}
     ${field('description', 'Guild description', g.description, { textarea: true, max: 6000 })}
+    ${field('house_name', 'Guild house name (optional)', g.house_name, { max: 120 })}
+    ${field('house_visit', 'How to visit the guild house (optional)', g.house_visit, { textarea: true, max: 2000 })}
+    <p class="muted full">Visit information is public when this guild profile is published. Only share details you have permission to publish.</p>
     <fieldset class="focus-picker full"><legend>Guild focus</legend><div>${guildFocuses.map(f => `<label class="check"><input type="checkbox" name="focus" value="${esc(f)}" ${selected.has(f) ? 'checked' : ''}> ${esc(f)}</label>`).join('')}</div></fieldset>
     <label class="check"><input type="checkbox" name="beginner_friendly" value="1" ${g.beginner_friendly ? 'checked' : ''}> Beginner friendly</label>
     <label class="check"><input type="checkbox" name="voice_required" value="1" ${g.voice_required ? 'checked' : ''}> Voice chat required</label>
@@ -669,7 +679,7 @@ function createApp(db, config = {}) {
         if (req.method === 'GET' && !tail) {
           const focusHtml = g.focuses.map(f => `<span class="tag">${esc(f)}</span>`).join('');
           const accent = /^#[0-9a-f]{6}$/i.test(g.accent) ? g.accent : '#d8b77c';
-          return send(res, 200, `<a class="back" href="/guilds">← All guilds</a><section class="guild-profile" style="--guild-accent:${esc(accent)}"><div class="guild-banner"><div class="guild-emblem large">${esc(g.name[0].toUpperCase())}</div><div><span class="eyebrow">COMMUNITY-SUBMITTED GUILD</span><h1>${esc(g.name)}</h1><p>${esc(g.platform)} · ${esc(g.region)} · ${esc(g.alliance)}</p></div></div><div class="guild-stats"><article><span>Members</span><strong>${esc(g.member_count)}</strong></article><article><span>Recruitment</span><strong>${esc(g.recruitment)}</strong></article><article><span>Activity</span><strong>${esc(g.activity)}</strong></article><article><span>Minimum CP</span><strong>${esc(g.min_cp)}</strong></article></div><div class="guild-body"><article class="panel"><h2>About</h2><p class="preserve">${esc(g.description || 'No description provided.')}</p><div class="tag-list">${focusHtml}</div></article><aside class="panel"><h3>Guild details</h3><p>Language: ${esc(g.language)}</p><p>Beginner friendly: ${g.beginner_friendly ? 'Yes' : 'No'}</p><p>Voice chat: ${g.voice_required ? 'Required' : 'Not required'}</p>${g.discord ? `<p><a href="${esc(g.discord)}" rel="nofollow noopener" target="_blank">Discord invitation ↗</a></p>` : ''}${g.website ? `<p><a href="${esc(g.website)}" rel="nofollow noopener" target="_blank">Guild website ↗</a></p>` : ''}<p class="muted">Updated ${stamp(g.updated)} · Community-submitted</p></aside></div>${isOwner ? `<div class="actions"><a class="button secondary" href="/guilds/${g.id}/edit">Edit guild</a></div>` : `<div class="actions"><a class="button secondary" href="/messages/compose?guild=${g.id}">Message guild owner</a></div>`}</section>`, session);
+          return send(res, 200, `<a class="back" href="/guilds">← All guilds</a><section class="guild-profile" style="--guild-accent:${esc(accent)}"><div class="guild-banner"><div class="guild-emblem large">${esc(g.name[0].toUpperCase())}</div><div><span class="eyebrow">COMMUNITY-SUBMITTED GUILD</span><h1>${esc(g.name)}</h1><p>${esc(g.platform)} · ${esc(g.region)} · ${esc(g.alliance)}</p></div></div><div class="guild-stats"><article><span>Members</span><strong>${esc(g.member_count)}</strong></article><article><span>Recruitment</span><strong>${esc(g.recruitment)}</strong></article><article><span>Activity</span><strong>${esc(g.activity)}</strong></article><article><span>Minimum CP</span><strong>${esc(g.min_cp)}</strong></article></div><div class="guild-body"><article class="panel"><h2>About</h2><p class="preserve">${esc(g.description || 'No description provided.')}</p><div class="tag-list">${focusHtml}</div>${guildHouse(g)}</article><aside class="panel"><h3>Guild details</h3><p>Language: ${esc(g.language)}</p><p>Beginner friendly: ${g.beginner_friendly ? 'Yes' : 'No'}</p><p>Voice chat: ${g.voice_required ? 'Required' : 'Not required'}</p>${g.discord ? `<p><a href="${esc(g.discord)}" rel="nofollow noopener" target="_blank">Discord invitation ↗</a></p>` : ''}${g.website ? `<p><a href="${esc(g.website)}" rel="nofollow noopener" target="_blank">Guild website ↗</a></p>` : ''}<p class="muted">Updated ${stamp(g.updated)} · Community-submitted</p></aside></div>${isOwner ? `<div class="actions"><a class="button secondary" href="/guilds/${g.id}/edit">Edit guild</a></div>` : `<div class="actions"><a class="button secondary" href="/messages/compose?guild=${g.id}">Message guild owner</a></div>`}</section>`, session);
         }
         if (req.method === 'GET' && tail === 'edit' && isOwner) return send(res, 200, `${pageTitle('GUILD MANAGEMENT', 'Edit guild.', g.name)}${guildForm(g, session, `/guilds/${g.id}/edit`)}`, session);
       }
@@ -1048,11 +1058,12 @@ function createApp(db, config = {}) {
             choice(data, 'language', languages), data.get('voice_required') === '1' ? 1 : 0,
             data.get('beginner_friendly') === '1' ? 1 : 0, optionalInteger(data, 'min_cp', 3600),
             optionalUrl(data, 'discord'), optionalUrl(data, 'website'), accent || '#d8b77c',
-            data.get('is_public') === '1' ? 1 : 0, new Date().toISOString()
+            data.get('is_public') === '1' ? 1 : 0, optionalText(data, 'house_name', 120),
+            optionalText(data, 'house_visit', 2000), new Date().toISOString()
           ];
           const id = existing ? existing.id : crypto.randomUUID();
-          if (existing) db.prepare('UPDATE guilds SET name=?, description=?, platform=?, region=?, alliance=?, member_count=?, activity=?, recruitment=?, language=?, voice_required=?, beginner_friendly=?, min_cp=?, discord=?, website=?, accent=?, is_public=?, updated=? WHERE id=? AND owner_id=?').run(...values, id, session.id);
-          else db.prepare('INSERT INTO guilds (name, description, platform, region, alliance, member_count, activity, recruitment, language, voice_required, beginner_friendly, min_cp, discord, website, accent, is_public, updated, id, owner_id) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)').run(...values, id, session.id);
+          if (existing) db.prepare('UPDATE guilds SET name=?, description=?, platform=?, region=?, alliance=?, member_count=?, activity=?, recruitment=?, language=?, voice_required=?, beginner_friendly=?, min_cp=?, discord=?, website=?, accent=?, is_public=?, house_name=?, house_visit=?, updated=? WHERE id=? AND owner_id=?').run(...values, id, session.id);
+          else db.prepare('INSERT INTO guilds (name, description, platform, region, alliance, member_count, activity, recruitment, language, voice_required, beginner_friendly, min_cp, discord, website, accent, is_public, house_name, house_visit, updated, id, owner_id) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)').run(...values, id, session.id);
           db.prepare('DELETE FROM guild_focuses WHERE guild_id = ?').run(id);
           const focusValues = data.getAll('focus').filter(f => guildFocuses.includes(f));
           for (const focus of [...new Set(focusValues)]) db.prepare('INSERT INTO guild_focuses (guild_id, focus) VALUES (?, ?)').run(id, focus);

@@ -103,9 +103,12 @@ test('database records persist after reopening', t => {
   const file = path.join(dir, 'armory.sqlite');
   let db = openDatabase(file);
   db.prepare('INSERT INTO users (id, username, password_hash) VALUES (?, ?, ?)').run('id', 'persisted', 'hash');
+  db.prepare('INSERT INTO guilds (id, owner_id, name, platform, region, alliance, updated) VALUES (?, ?, ?, ?, ?, ?, ?)').run('guild', 'id', 'Old guild', 'PC/Mac', 'NA', 'Aldmeri Dominion', '2026-01-01');
+  db.exec('ALTER TABLE guilds DROP COLUMN house_name; ALTER TABLE guilds DROP COLUMN house_visit;');
   db.close();
   db = openDatabase(file);
   assert.equal(db.prepare('SELECT username FROM users WHERE id = ?').get('id').username, 'persisted');
+  assert.deepEqual({ ...db.prepare('SELECT name, house_name, house_visit FROM guilds WHERE id = ?').get('guild') }, { name: 'Old guild', house_name: '', house_visit: '' });
   db.close();
 });
 

@@ -216,6 +216,10 @@ function achievementsHtml(characterId, achievements, editable, session) {
   const cards = achievements.map(a => `<article class="panel"><h3>${esc(a.name)}</h3><p>${esc(a.scope)} · Updated ${stamp(a.updated)} UTC</p>${a.notes ? `<p class="preserve">${esc(a.notes)}</p>` : ''}${editable ? `<details><summary>Edit achievement</summary>${form(a, `${base}/${a.id}/edit`)}</details><form method="post" action="${base}/${a.id}/delete">${csrf(session)}<button class="text-button">Remove achievement</button></form>` : ''}</article>`).join('');
   return `<section><div class="section-title"><div><span class="eyebrow">YOUR JOURNEY</span><h2>Achievements</h2></div></div><p class="muted">Manually entered and unverified. Scope is reported by the player; entries follow this character's privacy setting and are not proof of completion.</p><div class="details-grid">${cards || notice('No achievements added yet.')}</div>${editable ? `<details class="panel"><summary>Add achievement</summary>${form({}, base)}</details>` : ''}</section>`;
 }
+function guildHouse(g) {
+  if (!g.house_name && !g.house_visit) return '';
+  return `<section><h3>Guild house</h3>${g.house_name ? `<p>${esc(g.house_name)}</p>` : ''}${g.house_visit ? `<p class="preserve">${esc(g.house_visit)}</p>` : ''}<p class="muted">Visit details are provided by the guild owner and are not verified.</p></section>`;
+}
 function guildForm(g, session, action) {
   const selected = new Set(g.focuses || []);
   return `<form class="panel form-grid" method="post" action="${action}">${csrf(session)}
@@ -231,6 +235,9 @@ function guildForm(g, session, action) {
     ${field('discord', 'Discord invitation', g.discord)}${field('website', 'Guild website', g.website)}
     ${field('accent', 'Profile accent', g.accent || '#d8b77c')}
     ${field('description', 'Guild description', g.description, { textarea: true, max: 6000 })}
+    ${field('house_name', 'Guild house name (optional)', g.house_name, { max: 120 })}
+    ${field('house_visit', 'How to visit the guild house (optional)', g.house_visit, { textarea: true, max: 2000 })}
+    <p class="muted full">Visit information is public when this guild profile is published. Only share details you have permission to publish.</p>
     <fieldset class="focus-picker full"><legend>Guild focus</legend><div>${guildFocuses.map(f => `<label class="check"><input type="checkbox" name="focus" value="${esc(f)}" ${selected.has(f) ? 'checked' : ''}> ${esc(f)}</label>`).join('')}</div></fieldset>
     <label class="check"><input type="checkbox" name="beginner_friendly" value="1" ${g.beginner_friendly ? 'checked' : ''}> Beginner friendly</label>
     <label class="check"><input type="checkbox" name="voice_required" value="1" ${g.voice_required ? 'checked' : ''}> Voice chat required</label>
@@ -529,7 +536,7 @@ export default {
           const accent = /^#[0-9a-f]{6}$/i.test(g.accent) ? g.accent : '#d8b77c';
           const owner = session && g.owner_id === session.id;
           const discordUrl = safeHttpUrl(g.discord), websiteUrl = safeHttpUrl(g.website);
-          return response(g.name, `<a class="back" href="/guilds">← All guilds</a><section class="guild-profile" style="--guild-accent:${esc(accent)}"><div class="guild-banner"><div class="guild-emblem large">${esc(g.name[0]?.toUpperCase())}</div><div><span class="eyebrow">COMMUNITY-SUBMITTED GUILD</span><h1>${esc(g.name)}</h1><p>${esc(g.platform)} · ${esc(g.region)} · ${esc(g.alliance)}</p></div></div><div class="guild-stats"><article><span>Members</span><strong>${g.member_count}</strong></article><article><span>Recruitment</span><strong>${esc(g.recruitment)}</strong></article><article><span>Activity</span><strong>${esc(g.activity)}</strong></article><article><span>Minimum CP</span><strong>${g.min_cp}</strong></article></div><div class="guild-body"><article class="panel"><h2>About</h2><p class="preserve">${esc(g.description || 'No description provided.')}</p><div class="tag-list">${tags}</div></article><aside class="panel"><h3>Guild details</h3><p>Language: ${esc(g.language)}</p><p>Beginner friendly: ${g.beginner_friendly ? 'Yes' : 'No'}</p><p>Voice chat: ${g.voice_required ? 'Required' : 'Not required'}</p>${discordUrl ? `<p><a href="${esc(discordUrl)}" rel="nofollow noopener" target="_blank">Discord invitation ↗</a></p>` : ''}${websiteUrl ? `<p><a href="${esc(websiteUrl)}" rel="nofollow noopener" target="_blank">Guild website ↗</a></p>` : ''}<p class="muted">Updated ${stamp(g.updated)} · Community-submitted</p></aside></div>${owner ? `<div class="actions"><a class="button secondary" href="/guilds/${g.id}/edit">Edit guild</a></div>` : `<div class="actions"><a class="button secondary" href="/messages/compose?guild=${g.id}">Message guild owner</a></div>`}</section>`, session);
+          return response(g.name, `<a class="back" href="/guilds">← All guilds</a><section class="guild-profile" style="--guild-accent:${esc(accent)}"><div class="guild-banner"><div class="guild-emblem large">${esc(g.name[0]?.toUpperCase())}</div><div><span class="eyebrow">COMMUNITY-SUBMITTED GUILD</span><h1>${esc(g.name)}</h1><p>${esc(g.platform)} · ${esc(g.region)} · ${esc(g.alliance)}</p></div></div><div class="guild-stats"><article><span>Members</span><strong>${g.member_count}</strong></article><article><span>Recruitment</span><strong>${esc(g.recruitment)}</strong></article><article><span>Activity</span><strong>${esc(g.activity)}</strong></article><article><span>Minimum CP</span><strong>${g.min_cp}</strong></article></div><div class="guild-body"><article class="panel"><h2>About</h2><p class="preserve">${esc(g.description || 'No description provided.')}</p><div class="tag-list">${tags}</div>${guildHouse(g)}</article><aside class="panel"><h3>Guild details</h3><p>Language: ${esc(g.language)}</p><p>Beginner friendly: ${g.beginner_friendly ? 'Yes' : 'No'}</p><p>Voice chat: ${g.voice_required ? 'Required' : 'Not required'}</p>${discordUrl ? `<p><a href="${esc(discordUrl)}" rel="nofollow noopener" target="_blank">Discord invitation ↗</a></p>` : ''}${websiteUrl ? `<p><a href="${esc(websiteUrl)}" rel="nofollow noopener" target="_blank">Guild website ↗</a></p>` : ''}<p class="muted">Updated ${stamp(g.updated)} · Community-submitted</p></aside></div>${owner ? `<div class="actions"><a class="button secondary" href="/guilds/${g.id}/edit">Edit guild</a></div>` : `<div class="actions"><a class="button secondary" href="/messages/compose?guild=${g.id}">Message guild owner</a></div>`}</section>`, session);
         }
         if (method === 'GET' && tail === 'edit' && session && g.owner_id === session.id) {
           const focusRows = await env.DB.prepare('SELECT focus FROM guild_focuses WHERE guild_id = ?').bind(g.id).all();
@@ -879,14 +886,15 @@ export default {
         if (path === '/guilds/new') {
           const id = crypto.randomUUID();
           const accent = optional(params, 'accent', 7) || '#d8b77c';
-          await env.DB.prepare(`INSERT INTO guilds (id, owner_id, name, description, platform, region, alliance, member_count, activity, recruitment, language, voice_required, beginner_friendly, min_cp, discord, website, accent, is_public, updated)
-            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`).bind(id, session.id,
+          await env.DB.prepare(`INSERT INTO guilds (id, owner_id, name, description, platform, region, alliance, member_count, activity, recruitment, language, voice_required, beginner_friendly, min_cp, discord, website, accent, is_public, house_name, house_visit, updated)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`).bind(id, session.id,
             required(params, 'name'), optional(params, 'description', 6000), choice(params, 'platform', guildPlatforms),
             choice(params, 'region', regions), choice(params, 'alliance', alliances), integer(params, 'member_count', 100000),
             choice(params, 'activity', activities), choice(params, 'recruitment', recruitment), optional(params, 'language', 40),
             params.get('voice_required') === '1' ? 1 : 0, params.get('beginner_friendly') === '1' ? 1 : 0,
             integer(params, 'min_cp', 3600), optionalUrl(params, 'discord'), optionalUrl(params, 'website'),
-            /^#[0-9a-f]{6}$/i.test(accent) ? accent : '#d8b77c', params.get('is_public') === '1' ? 1 : 0, new Date().toISOString()).run();
+            /^#[0-9a-f]{6}$/i.test(accent) ? accent : '#d8b77c', params.get('is_public') === '1' ? 1 : 0,
+            optional(params, 'house_name', 120), optional(params, 'house_visit', 2000), new Date().toISOString()).run();
           for (const focus of [...new Set(params.getAll('focus'))].filter(v => guildFocuses.includes(v))) {
             await env.DB.prepare('INSERT INTO guild_focuses (guild_id, focus) VALUES (?, ?)').bind(id, focus).run();
           }
@@ -930,13 +938,14 @@ export default {
           const g = await env.DB.prepare('SELECT * FROM guilds WHERE id = ?').bind(guildEdit[1]).first();
           if (!g || g.owner_id !== session.id) return errorResponse(404, 'Guild not found.', session);
           const accent = optional(params, 'accent', 7) || '#d8b77c';
-          await env.DB.prepare(`UPDATE guilds SET name=?, description=?, platform=?, region=?, alliance=?, member_count=?, activity=?, recruitment=?, language=?, voice_required=?, beginner_friendly=?, min_cp=?, discord=?, website=?, accent=?, is_public=?, updated=? WHERE id=? AND owner_id=?`).bind(
+          await env.DB.prepare(`UPDATE guilds SET name=?, description=?, platform=?, region=?, alliance=?, member_count=?, activity=?, recruitment=?, language=?, voice_required=?, beginner_friendly=?, min_cp=?, discord=?, website=?, accent=?, is_public=?, house_name=?, house_visit=?, updated=? WHERE id=? AND owner_id=?`).bind(
             required(params, 'name'), optional(params, 'description', 6000), choice(params, 'platform', guildPlatforms),
             choice(params, 'region', regions), choice(params, 'alliance', alliances), integer(params, 'member_count', 100000),
             choice(params, 'activity', activities), choice(params, 'recruitment', recruitment), optional(params, 'language', 40),
             params.get('voice_required') === '1' ? 1 : 0, params.get('beginner_friendly') === '1' ? 1 : 0,
             integer(params, 'min_cp', 3600), optionalUrl(params, 'discord'), optionalUrl(params, 'website'),
             /^#[0-9a-f]{6}$/i.test(accent) ? accent : '#d8b77c', params.get('is_public') === '1' ? 1 : 0,
+            optional(params, 'house_name', 120), optional(params, 'house_visit', 2000),
             new Date().toISOString(), g.id, session.id).run();
           await env.DB.prepare('DELETE FROM guild_focuses WHERE guild_id = ?').bind(g.id).run();
           for (const focus of [...new Set(params.getAll('focus'))].filter(v => guildFocuses.includes(v))) {
