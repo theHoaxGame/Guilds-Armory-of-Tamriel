@@ -1,5 +1,6 @@
 data/
 .env
+.wrangler/
 *.sqlite
 *.sqlite-shm
 *.sqlite-wal
