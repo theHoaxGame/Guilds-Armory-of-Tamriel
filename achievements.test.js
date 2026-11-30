@@ -25,6 +25,7 @@ async function exerciseAchievements(request, region) {
   assert.equal(owner.status, 303);
   const token = csrf((await get('/dashboard', owner.cookie)).text);
   const otherToken = csrf((await get('/dashboard', other.cookie)).text);
+  assert.equal((await post('/account', { csrf: token, discord: '<discord-name>' }, owner.cookie)).status, 303);
   const character = { csrf: token, name: 'Test character', account_name: '@owner', platform: 'PC/Mac', region, alliance: 'Aldmeri Dominion', class: 'Arcanist', race: 'Khajiit' };
   const profile = (await post('/characters/new', character, owner.cookie)).location;
   assert.ok(profile);
@@ -45,7 +46,10 @@ async function exerciseAchievements(request, region) {
   assert.equal(publicPage.status, 200);
   assert.match(publicPage.text, /Revised/);
   assert.match(publicPage.text, /Character-specific/);
+  assert.match(publicPage.text, /Discord: &lt;discord-name&gt;/);
   assert.doesNotMatch(publicPage.text, /Edit achievement/);
+  assert.equal((await post('/account', { csrf: token, discord: '' }, owner.cookie)).status, 303);
+  assert.doesNotMatch((await get(profile)).text, /discord-name/);
   assert.equal((await post(`${achievementPath}/delete`, { csrf: otherToken }, other.cookie)).status, 404);
   assert.equal((await post(`${achievementPath}/delete`, { csrf: token }, owner.cookie)).status, 303);
   assert.doesNotMatch((await get(profile)).text, /Revised/);

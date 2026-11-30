@@ -30,7 +30,7 @@ function csrf(session) { return `<input type="hidden" name="csrf" value="${esc(s
 function layout(title, body, session) {
   return `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><meta name="theme-color" content="#101413"><title>${esc(title)} · Tamriel Community</title><link rel="stylesheet" href="/style.css"></head><body>
   <header class="topbar"><a class="brand" href="/">✦ <span>TAMRIEL <b>COMMUNITY</b></span></a><nav aria-label="Main navigation"><a href="/characters">Armory</a><a href="/compare">Compare</a><a href="/guilds">Guilds</a><a href="/events">Events</a>${session ? '<a href="/applications">Applications</a><a href="/recruitment">Recruitment</a><a href="/dashboard">My account</a>' : '<a href="/login">Sign in</a><a class="nav-button" href="/register">Join</a>'}</nav></header>
-  <main>${body}</main><footer><span>✦ TAMRIEL COMMUNITY</span><p>An independent community project. Not affiliated with or endorsed by ZeniMax Online Studios or Bethesda. Profiles and guild listings are user-submitted.</p><p><a href="/guidelines">Community guidelines</a> · <a href="/art-credits">Art credits</a>${session ? ' · <a href="/account/delete">Delete account</a>' : ''}</p></footer></body></html>`;
+  <main>${body}</main><footer><span>✦ TAMRIEL COMMUNITY</span><p>An independent community project. Not affiliated with or endorsed by ZeniMax Online Studios or Bethesda. Profiles and guild listings are user-submitted.</p><p><a href="/guidelines">Community guidelines</a> · <a href="/art-credits">Art credits</a>${session ? ' · <a href="/account">Account settings</a> · <a href="/account/delete">Delete account</a>' : ''}</p></footer></body></html>`;
 }
 
 async function sha256(value) {
@@ -257,6 +257,7 @@ export default {
       if (method === 'GET' && path === '/account/delete' && session) {
         return response('Delete account', `${pageTitle('ACCOUNT', 'Delete your account?', 'This cannot be undone.')}<div class="panel"><p>This permanently deletes your account, sessions, characters, builds, equipment, achievements, guild listings, events and registrations, and applications. Applications and registrations submitted to your guild listings and events will also be deleted.</p><form method="post" action="/account/delete" class="form-grid">${csrf(session)}${field('confirmation', 'Type DELETE to confirm', '', { required: true })}<div class="actions"><button class="button">Permanently delete account</button><a class="button secondary" href="/dashboard">Cancel</a></div></form></div>`, session);
       }
+      if (method === 'GET' && path === '/account' && session) return response('Account settings', `${pageTitle('ACCOUNT', 'Account settings.', 'Choose what you share on your character profiles.')}<form class="panel form-grid" method="post" action="/account">${csrf(session)}${field('discord', 'Public Discord name (optional)', session.discord)}<p class="muted full">Displayed on all your public character profiles. Leave blank to hide it. Private profiles remain private.</p><button class="button">Save settings</button></form>`, session);
       if (method === 'GET' && path === '/recruitment' && session) {
         const applications = await env.DB.prepare(`SELECT a.*, g.name AS guild_name, u.username FROM guild_applications a
           JOIN guilds g ON g.id = a.guild_id JOIN users u ON u.id = a.applicant_id
@@ -337,7 +338,7 @@ export default {
       if (method === 'GET' && path === '/characters/new' && session) return response('Add character', `${pageTitle('TAMRIEL ARMORY', 'Add a character.', 'Profiles start private.')}${await characterForm(env, {}, session, '/characters/new')}`, session);
       const characterMatch = path.match(/^\/characters\/([a-f0-9-]+)(?:\/(.*))?$/);
       if (characterMatch) {
-        const c = await env.DB.prepare('SELECT * FROM characters WHERE id = ?').bind(characterMatch[1]).first();
+        const c = await env.DB.prepare('SELECT characters.*, users.discord FROM characters JOIN users ON users.id=characters.owner_id WHERE characters.id = ?').bind(characterMatch[1]).first();
         if (!c || (!c.is_public && !(session && c.owner_id === session.id))) return errorResponse(404, 'Character not found.', session);
         const tail = characterMatch[2] || '';
         if (method === 'GET' && !tail) {
@@ -346,7 +347,7 @@ export default {
           const owner = session && c.owner_id === session.id;
           const equipment = await env.DB.prepare('SELECT * FROM equipment WHERE character_id = ? AND build_id IS NULL').bind(c.id).all();
           const achievements = await env.DB.prepare('SELECT * FROM achievements WHERE character_id = ? ORDER BY updated DESC, id').bind(c.id).all();
-          return response(c.name, `<a class="back" href="/characters">← All characters</a>${pageTitle(`${c.platform} / ${c.region} · ${c.is_public ? 'PUBLIC' : 'PRIVATE'}`, c.name, `${c.account_name} · ${c.race} · ${c.class} · ${c.alliance}`)}<div class="meta">${esc(c.title)} · Level ${c.level} · ${c.champion_points} CP · Mundus: ${esc(c.mundus)} · Self-reported</div>${owner ? `<div class="actions"><a class="button secondary" href="/characters/${c.id}/edit">Edit profile</a><a class="button" href="/characters/${c.id}/builds/new">Create build</a></div>` : ''}${equipmentHtml(c, null, equipment.results, owner, session)}${achievementsHtml(c.id, achievements.results, owner, session)}<section><div class="section-title"><div><span class="eyebrow">WAYS TO PLAY</span><h2>Builds</h2></div></div><div class="profile-list">${buildCards || notice('No builds added yet.')}</div></section>`, session);
+          return response(c.name, `<a class="back" href="/characters">← All characters</a>${pageTitle(`${c.platform} / ${c.region} · ${c.is_public ? 'PUBLIC' : 'PRIVATE'}`, c.name, `${c.account_name} · ${c.race} · ${c.class} · ${c.alliance}`)}<div class="meta">${esc(c.title)} · Level ${c.level} · ${c.champion_points} CP · Mundus: ${esc(c.mundus)} · Self-reported${c.discord ? ` · Discord: ${esc(c.discord)}` : ''}</div>${owner ? `<div class="actions"><a class="button secondary" href="/characters/${c.id}/edit">Edit profile</a><a class="button" href="/characters/${c.id}/builds/new">Create build</a></div>` : ''}${equipmentHtml(c, null, equipment.results, owner, session)}${achievementsHtml(c.id, achievements.results, owner, session)}<section><div class="section-title"><div><span class="eyebrow">WAYS TO PLAY</span><h2>Builds</h2></div></div><div class="profile-list">${buildCards || notice('No builds added yet.')}</div></section>`, session);
         }
         if (method === 'GET' && tail === 'edit' && session && c.owner_id === session.id) return response('Edit character', `${pageTitle('TAMRIEL ARMORY', 'Edit character.', c.name)}${await characterForm(env, c, session, `/characters/${c.id}/edit`)}`, session);
         if (method === 'GET' && tail === 'builds/new' && session && c.owner_id === session.id) return response('Create build', `${pageTitle('TAMRIEL ARMORY', 'Create build.', c.name)}${buildForm({}, session, `/characters/${c.id}/builds/new`)}`, session);
@@ -457,6 +458,10 @@ export default {
           if (params.get('confirmation') !== 'DELETE') return errorResponse(400, 'Type DELETE to confirm account deletion.', session);
           await env.DB.prepare('DELETE FROM users WHERE id = ?').bind(session.id).run();
           return redirect('/', 'tamriel_session=; HttpOnly; Secure; SameSite=Lax; Path=/; Max-Age=0');
+        }
+        if (path === '/account') {
+          await env.DB.prepare('UPDATE users SET discord = ? WHERE id = ?').bind(optional(params, 'discord'), session.id).run();
+          return redirect('/account');
         }
         if (path === '/events/new') {
           const guildId = required(params, 'guild_id', 64), capacity = integer(params, 'capacity', 100);
