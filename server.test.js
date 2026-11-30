@@ -57,6 +57,35 @@ test('official art routes are allowlisted and credits are public', async t => {
   assert.equal((await fetch(origin + '/assets/eso/SECRET.txt')).status, 404);
 });
 
+test('guild creation and public search work for guild owners', async t => {
+  const db = openDatabase(':memory:');
+  const server = http.createServer(createApp(db));
+  await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
+  t.after(() => { server.close(); db.close(); });
+  const origin = `http://127.0.0.1:${server.address().port}`;
+  async function post(url, data, cookie = '') {
+    return fetch(origin + url, { method: 'POST', headers: { cookie, origin, 'content-type': 'application/x-www-form-urlencoded' }, body: new URLSearchParams(data), redirect: 'manual' });
+  }
+  const account = await post('/register', { username: 'guildowner', password: 'a secure guild password' });
+  const cookie = account.headers.get('set-cookie')?.split(';')[0];
+  const dashboard = await fetch(origin + '/guild-dashboard', { headers: { cookie } });
+  assert.equal(dashboard.status, 200);
+  const guildPage = await fetch(origin + '/guilds/new', { headers: { cookie } });
+  const token = (await guildPage.text()).match(/name="csrf" value="([^"]+)"/)[1];
+  const created = await post('/guilds/new', {
+    csrf: token, name: 'Test Fellowship', description: 'Community-created test guild',
+    platform: 'PC/Mac', region: 'North America', alliance: 'Aldmeri Dominion',
+    member_count: '42', activity: 'Active', recruitment: 'Open', language: 'English',
+    beginner_friendly: '1', min_cp: '160', discord: 'https://discord.gg/example',
+    website: 'https://example.org', accent: '#d8b77c', is_public: '1', focus: 'PvE'
+  }, cookie);
+  assert.equal(created.status, 303);
+  const path = created.headers.get('location');
+  assert.match(path, /^\/guilds\/[a-f0-9-]+$/);
+  assert.equal((await fetch(origin + path)).status, 200);
+  assert.match(await (await fetch(origin + '/guilds?q=Test&platform=PC%2FMac&region=North+America&focus=PvE&beginner=1')).text(), /Test Fellowship/);
+});
+
 test('health route reports database readiness', async t => {
   const db = openDatabase(':memory:');
   const server = http.createServer(createApp(db));

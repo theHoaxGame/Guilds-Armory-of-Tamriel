@@ -5,6 +5,12 @@ Not affiliated with or endorsed by ZeniMax Online Studios or Bethesda.
 
 ## Run locally
 
+Temporary Cloudflare beta:
+<https://joshua-pushing-government-men.trycloudflare.com/>
+
+This Quick Tunnel has no uptime guarantee, is temporary, changes if recreated,
+and may stop when the local server or Cloudflare connector is stopped.
+
 Requires Node.js 24. Run `node server.js` and open http://127.0.0.1:3000.
 Data is stored in `data\armory.sqlite`. Set `ARMORY_DB` to choose another
 database, `PORT` to change the port, and `HOST` to change the bind address.

@@ -191,3 +191,16 @@ curl https://your-beta.example.org/health
 ```
 
 Before public DNS launch, test the container at an approved staging hostname.
+
+## 8. Cloudflare temporary Quick Tunnel
+
+No Cloudflare account or DNS zone is required for a development preview:
+
+```sh
+cloudflared tunnel --url http://127.0.0.1:3214
+```
+
+Quick Tunnels are not production hosting. The hostname changes after every
+restart, the URL has no uptime guarantee and account-less tunnels are limited
+to temporary development use. Use a named authenticated Cloudflare Tunnel or a
+managed host for permanent beta and production deployments.
