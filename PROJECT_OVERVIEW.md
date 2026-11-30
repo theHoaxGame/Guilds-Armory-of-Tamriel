@@ -72,8 +72,9 @@ patch notes before balancing, set, skill or update-sensitive data is published.
 - Group finder, waitlists and role selection.
 - Guild rankings and leaderboards.
 - Guild management roles and officer permissions.
-- Character comparison and achievement/collection catalogs. A manual,
-  unverified achievement showcase is available on character profiles.
+- Advanced character/build comparison and achievement/collection catalogs.
+  Basic side-by-side character comparison and an unverified manual achievement
+  showcase are available.
 - Discussion boards, notifications, follows and bookmarks.
 - Image uploads, moderation records and account recovery.
 - Any official or unofficial live ESO synchronization.

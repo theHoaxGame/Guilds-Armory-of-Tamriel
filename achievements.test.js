@@ -62,6 +62,19 @@ async function exerciseAchievements(request, region) {
   assert.match(gearPage, /<h3>Back bar<\/h3><p>Alpha <b>1<\/b><\/p><p>Beta <b>1<\/b><\/p>/);
   assert.equal((await post(`${profile}/equipment/delete`, { csrf: token, slot: 'Front main hand' }, owner.cookie)).status, 303);
   assert.equal((await post(`${profile}/equipment`, { csrf: token, slot: 'Front off hand', name: 'Shield' }, owner.cookie)).status, 303);
+  const characterId = profile.split('/').pop();
+  const comparisonPath = `/compare?left=${characterId}&right=${characterId}`;
+  assert.equal((await get(comparisonPath)).status, 404);
+  assert.equal((await get(comparisonPath, other.cookie)).status, 404);
+  assert.doesNotMatch((await get('/compare', other.cookie)).text, /Test character/);
+  const ownComparison = await get(comparisonPath, owner.cookie);
+  assert.equal(ownComparison.status, 200);
+  assert.match(ownComparison.text, /Alpha: 1/);
+  assert.match(ownComparison.text, /No set effects or buffs are calculated/);
+  assert.equal((await post(`${profile}/edit`, { ...character, is_public: '1' }, owner.cookie)).status, 303);
+  assert.equal((await get(comparisonPath)).status, 200);
+  assert.equal((await post(`${profile}/edit`, character, owner.cookie)).status, 303);
+  assert.equal((await get(comparisonPath)).status, 404);
 }
 
 async function exerciseRecruitment(request) {

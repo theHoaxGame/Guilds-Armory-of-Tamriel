@@ -57,7 +57,9 @@ setting, and the displayed update time is the website entry time, not an
 in-game completion time. There is no achievement catalog or importer.
 
 Guild advertisements, a Discord directory, guild house instructions,
-messaging, crafting, collections, comparison and leaderboards remain incomplete.
+messaging, crafting, collections, advanced comparison and leaderboards remain incomplete.
+The basic comparison page displays two accessible character snapshots and
+per-bar set counts. It does not calculate buffed or effective game stats.
 Guild listings support private applications: signed-in users can submit or
 withdraw a pending application, and listing owners can accept or decline it.
 Decisions do not change in-game membership. Officer roles, notifications and

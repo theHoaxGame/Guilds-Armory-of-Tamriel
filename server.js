@@ -151,7 +151,7 @@ function select(name, label, options, value, blank = false) {
 function csrf(session) { return `<input type="hidden" name="csrf" value="${esc(session.csrf)}">`; }
 function layout(title, body, session) {
   return `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>${esc(title)} · Tamriel Armory</title><link rel="stylesheet" href="/style.css"></head><body>
-  <header class="topbar"><a class="brand" href="/">✦ <span>TAMRIEL <b>COMMUNITY</b></span></a><nav aria-label="Main navigation"><a href="/characters">Armory</a><a href="/guilds">Guilds</a><a href="/events">Events</a>${session ? '<a href="/applications">Applications</a><a href="/recruitment">Recruitment</a><a href="/dashboard">My armory</a><a href="/guild-dashboard">Guild tools</a>' : '<a href="/login">Sign in</a><a class="nav-button" href="/register">Join</a>'}</nav></header>
+  <header class="topbar"><a class="brand" href="/">✦ <span>TAMRIEL <b>COMMUNITY</b></span></a><nav aria-label="Main navigation"><a href="/characters">Armory</a><a href="/compare">Compare</a><a href="/guilds">Guilds</a><a href="/events">Events</a>${session ? '<a href="/applications">Applications</a><a href="/recruitment">Recruitment</a><a href="/dashboard">My armory</a><a href="/guild-dashboard">Guild tools</a>' : '<a href="/login">Sign in</a><a class="nav-button" href="/register">Join</a>'}</nav></header>
   <main>${body}</main><footer><span>✦ TAMRIEL ARMORY</span><p>An independent community project. Not affiliated with or endorsed by ZeniMax Online Studios or Bethesda. All profiles are self-reported.</p><p><a href="/guidelines">Community guidelines</a> · <a href="/art-credits">Art credits</a>${session ? ' · <a href="/account/delete">Delete account</a>' : ''}</p></footer></body></html>`;
 }
 function notice(text) { return `<p class="notice">${esc(text)}</p>`; }
@@ -389,6 +389,24 @@ function createApp(db, config = {}) {
         const results = db.prepare(`SELECT * FROM characters WHERE is_public = 1 AND (name LIKE ? ESCAPE '\\' OR account_name LIKE ? ESCAPE '\\') AND (? = '' OR platform = ?) AND (? = '' OR region = ?) AND (? = '' OR alliance = ?) AND (? = '' OR class = ?) AND (? = '' OR race = ?) ORDER BY name COLLATE NOCASE LIMIT 100`).all(like, like, platform, platform, region, region, alliance, alliance, klass, klass, race, race);
         const cards = results.map(c => `<a class="profile-card" href="/characters/${c.id}"><span class="avatar">${esc(c.name[0].toUpperCase())}</span><div><h3>${esc(c.name)}</h3><p>${esc(c.account_name)} · ${esc(c.platform)} / ${esc(c.region)}</p><span>${esc(c.race)} · ${esc(c.class)} · ${esc(c.alliance)}</span></div><b>↗</b></a>`).join('');
         return send(res, 200, `${pageTitle('THE COMMUNITY', 'Find your fellow adventurers.', 'Explore public, player-entered profiles from across Tamriel.')}<form class="filters panel" method="get">${field('q', 'Character or account name', q)}${select('platform', 'Platform', platforms, platform, true)}${select('region', 'Region', regions, region, true)}${select('alliance', 'Alliance', alliances, alliance, true)}${select('class', 'Class', classes, klass, true)}${select('race', 'Race', races, race, true)}<button class="button">Search</button></form><div class="section-title"><h2>Characters</h2><p>Showing up to 100 public profiles</p></div><div class="profile-list">${cards || notice('No public characters found. Try another search or create your own.')}</div>`, session);
+      }
+      if (req.method === 'GET' && p === '/compare') {
+        const available = db.prepare('SELECT id, name, account_name FROM characters WHERE is_public=1 OR owner_id=? ORDER BY name LIMIT 100').all(session?.id || '');
+        const options = available.map(c => `<option value="${esc(c.id)}">${esc(c.name)} · ${esc(c.account_name)}</option>`).join('');
+        const form = `<form method="get" class="panel form-grid"><label>First character<select name="left" required><option value="">Select</option>${options}</select></label><label>Second character<select name="right" required><option value="">Select</option>${options}</select></label><button class="button">Compare</button></form>`;
+        let comparison = '';
+        const left = url.searchParams.get('left'), right = url.searchParams.get('right');
+        if (left || right) {
+          if (!left || !right) return send(res, 400, notice('Choose two characters.'), session);
+          const characters = [];
+          for (const id of [left, right]) {
+            const c = db.prepare('SELECT * FROM characters WHERE id=? AND (is_public=1 OR owner_id=?)').get(id, session?.id || '');
+            if (!c) return send(res, 404, notice('Character not found.'), session);
+            characters.push({ character: c, gear: equipment(c, null) });
+          }
+          comparison = `<div class="details-grid">${characters.map(({ character: c, gear }) => `<article class="panel"><h2><a href="/characters/${esc(c.id)}">${esc(c.name)}</a></h2><p>${esc(c.account_name)} · ${esc(c.platform)} · ${esc(c.region)}</p><p>${esc(c.race)} · ${esc(c.class)} · ${esc(c.alliance)}</p><p>Level ${c.level} · ${c.champion_points} CP · Mundus: ${esc(c.mundus || 'Not entered')}</p><p>Health: ${c.health || 'Not entered or zero'} · Magicka: ${c.magicka || 'Not entered or zero'} · Stamina: ${c.stamina || 'Not entered or zero'}</p>${['Front', 'Back'].map(bar => `<h3>${bar} bar sets</h3>${setCounts(gear, bar).map(([name, count]) => `<p>${esc(name)}: ${count}</p>`).join('') || '<p>Not entered</p>'}`).join('')}<p class="muted">Profile updated ${stamp(c.updated)}</p></article>`).join('')}</div>`;
+        }
+        return send(res, 200, `${pageTitle('TAMRIEL ARMORY', 'Compare characters.', 'Compare self-reported snapshots, not verified or calculated game stats.')}<p class="muted">Equipment shown is current character gear, not a build. No set effects or buffs are calculated. The selector shows up to 100 accessible characters.</p>${form}${comparison}`, session);
       }
       if (req.method === 'GET' && p === '/guilds') {
         const q = (url.searchParams.get('q') || '').trim().slice(0, 120);

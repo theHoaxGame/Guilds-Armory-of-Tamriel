@@ -29,7 +29,7 @@ function csrf(session) { return `<input type="hidden" name="csrf" value="${esc(s
 
 function layout(title, body, session) {
   return `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><meta name="theme-color" content="#101413"><title>${esc(title)} · Tamriel Community</title><link rel="stylesheet" href="/style.css"></head><body>
-  <header class="topbar"><a class="brand" href="/">✦ <span>TAMRIEL <b>COMMUNITY</b></span></a><nav aria-label="Main navigation"><a href="/characters">Armory</a><a href="/guilds">Guilds</a><a href="/events">Events</a>${session ? '<a href="/applications">Applications</a><a href="/recruitment">Recruitment</a><a href="/dashboard">My account</a>' : '<a href="/login">Sign in</a><a class="nav-button" href="/register">Join</a>'}</nav></header>
+  <header class="topbar"><a class="brand" href="/">✦ <span>TAMRIEL <b>COMMUNITY</b></span></a><nav aria-label="Main navigation"><a href="/characters">Armory</a><a href="/compare">Compare</a><a href="/guilds">Guilds</a><a href="/events">Events</a>${session ? '<a href="/applications">Applications</a><a href="/recruitment">Recruitment</a><a href="/dashboard">My account</a>' : '<a href="/login">Sign in</a><a class="nav-button" href="/register">Join</a>'}</nav></header>
   <main>${body}</main><footer><span>✦ TAMRIEL COMMUNITY</span><p>An independent community project. Not affiliated with or endorsed by ZeniMax Online Studios or Bethesda. Profiles and guild listings are user-submitted.</p><p><a href="/guidelines">Community guidelines</a> · <a href="/art-credits">Art credits</a>${session ? ' · <a href="/account/delete">Delete account</a>' : ''}</p></footer></body></html>`;
 }
 
@@ -308,6 +308,25 @@ export default {
           .bind(q, `%${q}%`, `%${q}%`, platform, platform, region, region, alliance, alliance, klass, klass, race, race).all();
         const cards = result.results.map(c => `<a class="profile-card" href="/characters/${c.id}"><span class="avatar">${esc(c.name[0]?.toUpperCase())}</span><div><h3>${esc(c.name)}</h3><p>${esc(c.account_name)} · ${esc(c.platform)} / ${esc(c.region)}</p><span>${esc(c.race)} · ${esc(c.class)} · ${esc(c.alliance)}</span></div><b>↗</b></a>`).join('');
         return response('Character search', `${pageTitle('TAMRIEL ARMORY', 'Find your fellow adventurers.', 'Search public, self-reported character profiles.')}<form class="filters panel" method="get">${field('q', 'Character or account name', q)}${select('platform', 'Platform', platforms, platform, true)}${select('region', 'Region', regions, region, true)}${select('alliance', 'Alliance', alliances, alliance, true)}${select('class', 'Class', classes, klass, true)}${select('race', 'Race', races, race, true)}<button class="button">Search</button></form><div class="section-title"><h2>Characters</h2><p>Showing up to 100 public profiles</p></div><div class="profile-list">${cards || notice('No public characters found.')}</div>`, session);
+      }
+      if (method === 'GET' && path === '/compare') {
+        const available = await env.DB.prepare('SELECT id, name, account_name FROM characters WHERE is_public=1 OR owner_id=? ORDER BY name LIMIT 100').bind(session?.id || '').all();
+        const options = available.results.map(c => `<option value="${esc(c.id)}">${esc(c.name)} · ${esc(c.account_name)}</option>`).join('');
+        const form = `<form method="get" class="panel form-grid"><label>First character<select name="left" required><option value="">Select</option>${options}</select></label><label>Second character<select name="right" required><option value="">Select</option>${options}</select></label><button class="button">Compare</button></form>`;
+        let comparison = '';
+        const left = url.searchParams.get('left'), right = url.searchParams.get('right');
+        if (left || right) {
+          if (!left || !right) return errorResponse(400, 'Choose two characters.', session);
+          const characters = [];
+          for (const id of [left, right]) {
+            const c = await env.DB.prepare('SELECT * FROM characters WHERE id=? AND (is_public=1 OR owner_id=?)').bind(id, session?.id || '').first();
+            if (!c) return errorResponse(404, 'Character not found.', session);
+            const gear = await env.DB.prepare('SELECT * FROM equipment WHERE character_id=? AND build_id IS NULL').bind(c.id).all();
+            characters.push({ character: c, gear: gear.results });
+          }
+          comparison = `<div class="details-grid">${characters.map(({ character: c, gear }) => `<article class="panel"><h2><a href="/characters/${esc(c.id)}">${esc(c.name)}</a></h2><p>${esc(c.account_name)} · ${esc(c.platform)} · ${esc(c.region)}</p><p>${esc(c.race)} · ${esc(c.class)} · ${esc(c.alliance)}</p><p>Level ${c.level} · ${c.champion_points} CP · Mundus: ${esc(c.mundus || 'Not entered')}</p><p>Health: ${c.health || 'Not entered or zero'} · Magicka: ${c.magicka || 'Not entered or zero'} · Stamina: ${c.stamina || 'Not entered or zero'}</p>${['Front', 'Back'].map(bar => `<h3>${bar} bar sets</h3>${setCounts(gear, bar).map(([name, count]) => `<p>${esc(name)}: ${count}</p>`).join('') || '<p>Not entered</p>'}`).join('')}<p class="muted">Profile updated ${stamp(c.updated)} UTC</p></article>`).join('')}</div>`;
+        }
+        return response('Compare characters', `${pageTitle('TAMRIEL ARMORY', 'Compare characters.', 'Compare self-reported snapshots, not verified or calculated game stats.')}<p class="muted">Equipment shown is current character gear, not a build. No set effects or buffs are calculated. The selector shows up to 100 accessible characters.</p>${form}${comparison}`, session);
       }
       if (method === 'GET' && path === '/characters/new' && session) return response('Add character', `${pageTitle('TAMRIEL ARMORY', 'Add a character.', 'Profiles start private.')}${await characterForm(env, {}, session, '/characters/new')}`, session);
       const characterMatch = path.match(/^\/characters\/([a-f0-9-]+)(?:\/(.*))?$/);
