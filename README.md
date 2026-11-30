@@ -90,14 +90,17 @@ A proposed PC/Mac add-on would
 export on demand (potentially by QR code or copy/paste) and require user review
 before publication; feasibility and rights have not been established.
 
-### Message-report operations
+### Report operations
 
 The private `/moderation` queue is available only to staff with report-review
 permission. If no reviewer is assigned, report forms warn that reports cannot
-be reviewed. Reviewers can mark reports
-reviewed or dismissed, but these actions do not enforce restrictions, and
-moderators cannot review reports involving themselves. Reports of public
-content, enforcement tools, and a staffed review process remain incomplete.
+be reviewed. Reviewers can mark reports reviewed or dismissed, but these
+actions do not enforce restrictions, and moderators cannot review reports
+involving themselves. Users can also report a public character, guild, or group using the footer's
+**Report content** link. Character reports capture a profile summary, not all
+gear, builds or achievements; guild and group reports capture the description.
+Reports can outlive deleted listings but are deleted if either account is
+deleted. Enforcement tools and a staffed review process remain incomplete.
 Reports can contain private text: restrict database access and moderator roles
 to trusted operators, and establish retention and incident procedures.
 

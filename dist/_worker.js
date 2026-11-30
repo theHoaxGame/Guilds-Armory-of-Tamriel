@@ -36,16 +36,22 @@ function inboxView(messages, blocks, session, page, hasMore, moderatorsAvailable
   const blocked = blocks.map(b => `<form method="post" action="/messages/unblock">${csrf(session)}<input type="hidden" name="user_id" value="${b.id}"><span>${esc(b.username)}</span> <button class="button secondary">Unblock</button></form>`).join('');
   return `${pageTitle('PRIVATE MESSAGES', 'Your inbox.', 'Your inbox is private to your account. Reported messages are shared with moderators; messages are not end-to-end encrypted.')}<form method="post" action="/messages/send" class="panel form-grid">${csrf(session)}${field('recipient', 'Recipient website username', '', { required: true, max: 40 })}${field('body', 'Message', '', { textarea: true, required: true, max: 2000 })}<button class="button">Send message</button><p class="muted">Up to 20 send attempts per hour. There is no sent-message view. Mark messages read to clear the notification count.</p></form><h2>Received</h2>${cards || notice('No messages on this page.')}<div class="actions">${page > 0 ? `<a href="/messages?page=${page - 1}">Newer messages</a>` : ''}${hasMore ? `<a href="/messages?page=${page + 1}">Older messages</a>` : ''}</div><h2>Blocked users</h2><div class="panel">${blocked || '<p>None.</p>'}</div>`;
 }
-function moderationView(reports, session) {
+function moderationView(reports, contentReports, session) {
   const cards = reports.map(r => `<article class="panel"><h2>Message from ${esc(r.sender)} to ${esc(r.reporter)}</h2><p class="muted">Reported ${esc(r.created)}</p><h3>Reported message</h3><p class="preserve">${esc(r.message_body)}</p><h3>Reason</h3><p class="preserve">${esc(r.reason)}</p><form method="post" action="/moderation/${r.id}" class="actions">${csrf(session)}<button class="button" name="status" value="Reviewed">Mark reviewed</button><button class="button secondary" name="status" value="Dismissed">Dismiss</button></form></article>`).join('');
-  return `${pageTitle('MODERATION', 'Message reports.', 'Only reported message snapshots appear here. Reviewing a report does not automatically remove content or restrict accounts.')}<div class="profile-list">${cards || notice('No pending reports.')}</div>`;
+  const content = contentReports.map(r => `<article class="panel"><h2>${esc(r.content_type)}: ${esc(r.title)}</h2><p>Submitted by ${esc(r.subject)} · Reported by ${esc(r.reporter)}</p><p class="muted">Reported ${esc(r.created)}</p><h3>Snapshot</h3><p class="preserve">${esc(r.snapshot)}</p><h3>Reason</h3><p class="preserve">${esc(r.reason)}</p><form method="post" action="/moderation/content/${r.id}" class="actions">${csrf(session)}<button class="button" name="status" value="Reviewed">Mark reviewed</button><button class="button secondary" name="status" value="Dismissed">Dismiss</button></form></article>`).join('');
+  return `${pageTitle('MODERATION', 'Reports.', 'Reviewing a report does not automatically remove content or restrict accounts.')}<h2>Message reports</h2><div class="profile-list">${cards || notice('No pending message reports.')}</div><h2>Public content reports</h2><div class="profile-list">${content || notice('No pending content reports.')}</div>`;
 }
+const reportTargets = {
+  characters: { table: 'characters', type: 'character', title: 'name', snapshot: "account_name || ' · ' || race || ' · ' || class || ' · ' || alliance || ' · ' || title", publicFilter: 'is_public=1' },
+  guilds: { table: 'guilds', type: 'guild', title: 'name', snapshot: 'description', publicFilter: 'is_public=1' },
+  groups: { table: 'groups', type: 'group', title: 'title', snapshot: 'description', publicFilter: '1=1' }
+};
 function adminView(users, session, query) {
   const levels = { member: 0, moderator: 1, administrator: 2, owner: 3 };
   const cards = users.map(u => {
     const editable = u.id !== session.id && levels[u.rank] < levels[session.staff_rank];
     const options = ['member', 'moderator', ...(session.staff_rank === 'owner' ? ['administrator'] : [])];
-    const form = editable ? `<form method="post" action="/admin/access" class="form-grid">${csrf(session)}<input type="hidden" name="user_id" value="${esc(u.id)}"><label>Rank<select name="rank">${options.map(rank => `<option value="${rank}" ${rank === u.rank ? 'selected' : ''}>${esc(rank)}</option>`).join('')}</select></label><label class="check"><input type="checkbox" name="manage_users" value="1" ${u.manage_users ? 'checked' : ''}> Manage users and staff access (administrators only)</label><label class="check"><input type="checkbox" name="review_reports" value="1" ${u.review_reports ? 'checked' : ''}> Review message reports</label>${field('password', 'Your current password', '', { type: 'password', required: true, max: 128 })}<button class="button">Save permissions</button></form>` : '<p class="muted">Your own account and accounts of equal or higher rank cannot be edited here.</p>';
+    const form = editable ? `<form method="post" action="/admin/access" class="form-grid">${csrf(session)}<input type="hidden" name="user_id" value="${esc(u.id)}"><label>Rank<select name="rank">${options.map(rank => `<option value="${rank}" ${rank === u.rank ? 'selected' : ''}>${esc(rank)}</option>`).join('')}</select></label><label class="check"><input type="checkbox" name="manage_users" value="1" ${u.manage_users ? 'checked' : ''}> Manage users and staff access (administrators only)</label><label class="check"><input type="checkbox" name="review_reports" value="1" ${u.review_reports ? 'checked' : ''}> Review reports</label>${field('password', 'Your current password', '', { type: 'password', required: true, max: 128 })}<button class="button">Save permissions</button></form>` : '<p class="muted">Your own account and accounts of equal or higher rank cannot be edited here.</p>';
     return `<article class="panel"><h2>${esc(u.username)}</h2><p>Rank: ${esc(u.rank)}</p>${form}</article>`;
   }).join('');
   return `${pageTitle('ADMINISTRATION', 'Manage users.', 'Ranks limit whom staff can manage. Only explicitly granted permissions are available.')}<form method="get" action="/admin" class="panel filters">${field('q', 'Search website username', query, { max: 40 })}<button class="button">Search</button></form><p class="muted">Members have no staff permissions. Administrators may manage only lower ranks and cannot grant permissions they do not have. Owners are appointed outside the site.</p><div class="profile-list">${cards || notice('No users found.')}</div>`;
@@ -64,7 +70,7 @@ const staffUpdateSql = `INSERT INTO staff_access (user_id, rank, manage_users, r
 function layout(title, body, session) {
   return `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><meta name="theme-color" content="#101413"><title>${esc(title)} · Tamriel Community</title><link rel="stylesheet" href="/style.css"></head><body>
   <header class="topbar"><a class="brand" href="/">✦ <span>TAMRIEL <b>COMMUNITY</b></span></a><nav aria-label="Main navigation"><a href="/characters">Armory</a><a href="/guilds">Guilds</a><a href="/events">Events</a><a href="/groups">Groups</a>${session ? `<a href="/messages">Messages <span aria-label="${session.unread} unread messages">(${session.unread})</span></a><a href="/applications">Applications</a><a href="/recruitment">Recruitment</a>${session.can_manage_users ? '<a href="/admin">Admin</a>' : ''}<a href="/dashboard">My account</a>` : '<a href="/login">Sign in</a><a class="nav-button" href="/register">Join</a>'}</nav></header>
-  <main>${body}</main><footer><span>✦ TAMRIEL COMMUNITY</span><p>An independent community project. Not affiliated with or endorsed by ZeniMax Online Studios or Bethesda. Profiles and guild listings are user-submitted.</p><p><a href="/guidelines">Community guidelines</a> · <a href="/art-credits">Art credits</a>${session ? ' · <a href="/account">Account settings</a> · <a href="/account/delete">Delete account</a>' : ''}${session?.is_moderator ? ' · <a href="/moderation">Moderation</a>' : ''}${session?.can_manage_users ? ' · <a href="/admin">Administration</a>' : ''}</p></footer></body></html>`;
+  <main>${body}</main><footer><span>✦ TAMRIEL COMMUNITY</span><p>An independent community project. Not affiliated with or endorsed by ZeniMax Online Studios or Bethesda. Profiles and guild listings are user-submitted.</p><p><a href="/guidelines">Community guidelines</a> · <a href="/art-credits">Art credits</a>${session ? ' · <a href="/report">Report content</a> · <a href="/account">Account settings</a> · <a href="/account/delete">Delete account</a>' : ''}${session?.is_moderator ? ' · <a href="/moderation">Moderation</a>' : ''}${session?.can_manage_users ? ' · <a href="/admin">Administration</a>' : ''}</p></footer></body></html>`;
 }
 
 async function sha256(value) {
@@ -298,7 +304,22 @@ export default {
           WHERE r.status='Pending' AND r.sender_id!=? AND r.reporter_id!=?
           AND EXISTS (SELECT 1 FROM staff_access a JOIN sessions x ON x.user_id=a.user_id WHERE a.user_id=? AND x.csrf=? AND x.expires>? AND (a.rank='owner' OR a.review_reports=1))
           ORDER BY r.created, r.id LIMIT 100`).bind(session.id, session.id, session.id, session.csrf, Date.now()).all()).results;
-        return response('Moderation', moderationView(reports, session), session);
+        const contentReports = (await env.DB.prepare(`SELECT r.*, subject.username AS subject, reporter.username AS reporter FROM content_reports r
+          JOIN users subject ON subject.id=r.subject_id JOIN users reporter ON reporter.id=r.reporter_id
+          WHERE r.status='Pending' AND r.subject_id!=? AND r.reporter_id!=?
+          AND EXISTS (SELECT 1 FROM staff_access a JOIN sessions x ON x.user_id=a.user_id WHERE a.user_id=? AND x.csrf=? AND x.expires>? AND (a.rank='owner' OR a.review_reports=1))
+          ORDER BY r.created, r.id LIMIT 100`).bind(session.id, session.id, session.id, session.csrf, Date.now()).all()).results;
+        return response('Moderation', moderationView(reports, contentReports, session), session);
+      }
+      if (method === 'GET' && path === '/report') {
+        if (!session) return errorResponse(401, 'Please sign in first.', session);
+        const reviewers = (await env.DB.prepare("SELECT EXISTS(SELECT 1 FROM staff_access WHERE rank='owner' OR review_reports=1) AS available").first()).available;
+        let suggested = '';
+        try {
+          const previous = new URL(request.headers.get('Referer') || '');
+          if (previous.origin === url.origin && /^\/(characters|guilds|groups)\/[a-f0-9-]+\/?$/.test(previous.pathname)) suggested = previous.href;
+        } catch { /* No usable referring page. */ }
+        return response('Report content', `${pageTitle('COMMUNITY SAFETY', 'Report public content.', 'Paste a public character, guild, or group page URL from this site.')}<form method="post" action="/report" class="panel form-grid">${csrf(session)}${field('target', 'Public page URL', suggested, { required: true, max: 2048 })}${field('reason', 'Reason for report', '', { textarea: true, required: true, max: 1000 })}<p>A snapshot of the profile summary or listing description and your reason will be shared with reviewers. It remains if the listing is removed, but is deleted if either account is deleted. Review is not guaranteed or immediate.${reviewers ? '' : ' No reviewers are currently assigned.'}</p><button class="button">Submit report</button></form>`, session);
       }
       if (method === 'GET' && path === '/messages/compose') {
         if (!session) return errorResponse(401, 'Please sign in to send a message.', session);
@@ -336,7 +357,7 @@ export default {
         return response('My applications', `${pageTitle('TAMRIEL GUILDS', 'My applications.', 'Apply to a public guild and check your application status.')}<div class="details-grid">${cards || notice('No applications yet.')}</div><h2>Apply to a guild</h2>${form}`, session);
       }
       if (method === 'GET' && path === '/account/delete' && session) {
-        return response('Delete account', `${pageTitle('ACCOUNT', 'Delete your account?', 'This cannot be undone.')}<div class="panel"><p>This permanently deletes your account, sessions, characters, builds, equipment, achievements, guild listings, groups, events, registrations and applications. Applications and registrations submitted to your guilds, groups and events will also be deleted. Messages you sent or received will be deleted, including from other users' inboxes; message reports involving your account will also be deleted.</p><form method="post" action="/account/delete" class="form-grid">${csrf(session)}${field('confirmation', 'Type DELETE to confirm', '', { required: true })}<div class="actions"><button class="button">Permanently delete account</button><a class="button secondary" href="/dashboard">Cancel</a></div></form></div>`, session);
+        return response('Delete account', `${pageTitle('ACCOUNT', 'Delete your account?', 'This cannot be undone.')}<div class="panel"><p>This permanently deletes your account, sessions, characters, builds, equipment, achievements, guild listings, groups, events, registrations and applications. Applications and registrations submitted to your guilds, groups and events will also be deleted. Messages you sent or received will be deleted, including from other users' inboxes; reports involving your account will also be deleted.</p><form method="post" action="/account/delete" class="form-grid">${csrf(session)}${field('confirmation', 'Type DELETE to confirm', '', { required: true })}<div class="actions"><button class="button">Permanently delete account</button><a class="button secondary" href="/dashboard">Cancel</a></div></form></div>`, session);
       }
       if (method === 'GET' && path === '/account' && session) return response('Account settings', `${pageTitle('ACCOUNT', 'Account settings.', 'Choose what you share on your character profiles.')}<form class="panel form-grid" method="post" action="/account">${csrf(session)}${field('discord', 'Public Discord name (optional)', session.discord)}<p class="muted full">Displayed on all your public character profiles. Leave blank to hide it. Private profiles remain private.</p><button class="button">Save settings</button></form><p><a href="/account/recovery">Manage recovery code</a></p>`, session);
       if (method === 'GET' && path === '/recruitment' && session) {
@@ -580,6 +601,35 @@ export default {
         }
         if (!session) return errorResponse(401, 'Please sign in first.', session);
         if (params.get('csrf') !== session.csrf) return errorResponse(403, 'Invalid request token.', session);
+        if (path === '/report') {
+          const targetInput = required(params, 'target', 2048), reason = required(params, 'reason', 1000);
+          let target;
+          try { target = new URL(targetInput, url.origin); } catch { return errorResponse(400, 'Invalid public page URL.', session); }
+          const match = target.pathname.match(/^\/(characters|guilds|groups)\/([a-f0-9-]+)\/?$/);
+          if (target.origin !== url.origin || !match) return errorResponse(400, 'Provide a public character, guild, or group URL from this site.', session);
+          const window = Math.floor(Date.now() / 3600000);
+          const attempt = await env.DB.prepare(`INSERT INTO report_attempts (user_id, window, attempts) VALUES (?, ?, 1)
+            ON CONFLICT(user_id) DO UPDATE SET window=excluded.window, attempts=CASE WHEN report_attempts.window=excluded.window THEN report_attempts.attempts+1 ELSE 1 END
+            WHERE report_attempts.window!=excluded.window OR report_attempts.attempts<10`).bind(session.id, window).run();
+          if (!attempt.meta.changes) return errorResponse(429, 'Report limit reached. Try again later.', session);
+          const spec = reportTargets[match[1]];
+          const result = await env.DB.prepare(`INSERT INTO content_reports (id, reporter_id, subject_id, content_type, content_id, title, snapshot, reason, created)
+            SELECT ?, ?, owner_id, ?, id, ${spec.title}, ${spec.snapshot}, ?, ? FROM ${spec.table}
+            WHERE id=? AND ${spec.publicFilter} AND owner_id!=? ON CONFLICT DO NOTHING`)
+            .bind(crypto.randomUUID(), session.id, spec.type, reason, new Date().toISOString(), match[2], session.id).run();
+          if (!result.meta.changes) return errorResponse(404, 'Public content not found or already reported.', session);
+          return response('Report submitted', `${notice('Report submitted for review.')}<p><a href="/">Return home</a></p>`, session);
+        }
+        const contentModeration = path.match(/^\/moderation\/content\/([a-f0-9-]+)$/);
+        if (contentModeration) {
+          if (!session.is_moderator) return errorResponse(404, 'Page not found.', session);
+          const status = choice(params, 'status', ['Reviewed', 'Dismissed']);
+          const result = await env.DB.prepare(`UPDATE content_reports SET status=?, reviewer_id=?, reviewed=?
+            WHERE id=? AND status='Pending' AND subject_id!=? AND reporter_id!=?
+            AND EXISTS (SELECT 1 FROM staff_access a JOIN sessions x ON x.user_id=a.user_id WHERE a.user_id=? AND x.csrf=? AND x.expires>? AND (a.rank='owner' OR a.review_reports=1))`).bind(status, session.id, new Date().toISOString(), contentModeration[1], session.id, session.id, session.id, session.csrf, Date.now()).run();
+          if (!result.meta.changes) return errorResponse(404, 'Pending report not found.', session);
+          return redirect('/moderation');
+        }
         if (path === '/admin/access') {
           if (!session.can_manage_users) return errorResponse(404, 'Page not found.', session);
           const userId = required(params, 'user_id', 64), rank = choice(params, 'rank', ['member', 'moderator', 'administrator']);

@@ -78,9 +78,9 @@ patch notes before balancing, set, skill or update-sensitive data is published.
   showcase are available.
 - Discussion boards, push notifications, follows and bookmarks (a basic
   private inbox and page-load unread count exist).
-- Image uploads, public-content reporting, moderation enforcement and email
-  recovery (single-use recovery codes, website staff ranks, and private
-  message reports exist, but require a staffed operational process).
+- Image uploads, moderation enforcement and email recovery (single-use
+  recovery codes, website staff ranks, and reports for messages and public
+  profiles exist, but require a staffed operational process).
 - Any official or unofficial live ESO synchronization.
 
 ## Recommended implementation order
