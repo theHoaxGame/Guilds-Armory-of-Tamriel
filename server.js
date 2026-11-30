@@ -67,6 +67,13 @@ function openDatabase(filename) {
       notes TEXT NOT NULL DEFAULT '', updated TEXT NOT NULL
     );
     CREATE INDEX IF NOT EXISTS achievements_character ON achievements(character_id);
+    CREATE TABLE IF NOT EXISTS character_showcases (
+      id TEXT PRIMARY KEY, character_id TEXT NOT NULL REFERENCES characters(id) ON DELETE CASCADE,
+      kind TEXT NOT NULL CHECK (kind IN ('crafting', 'collection')), name TEXT NOT NULL,
+      scope TEXT NOT NULL CHECK (scope IN ('Account-wide', 'Character-specific', 'Unknown')),
+      notes TEXT NOT NULL DEFAULT '', updated TEXT NOT NULL
+    );
+    CREATE INDEX IF NOT EXISTS character_showcases_character ON character_showcases(character_id, kind);
     CREATE UNIQUE INDEX IF NOT EXISTS equipment_current_slot ON equipment(character_id, slot) WHERE build_id IS NULL;
     CREATE UNIQUE INDEX IF NOT EXISTS equipment_build_slot ON equipment(build_id, slot) WHERE build_id IS NOT NULL;
     CREATE TABLE IF NOT EXISTS guilds (
@@ -364,6 +371,20 @@ function achievementsHtml(characterId, achievements, editable, session) {
   const cards = achievements.map(a => `<article class="panel"><h3>${esc(a.name)}</h3><p>${esc(a.scope)} · Updated ${stamp(a.updated)}</p>${a.notes ? `<p class="preserve">${esc(a.notes)}</p>` : ''}${editable ? `<details><summary>Edit achievement</summary>${form(a, `${base}/${a.id}/edit`)}</details><form method="post" action="${base}/${a.id}/delete">${csrf(session)}<button class="text-button">Remove achievement</button></form>` : ''}</article>`).join('');
   return `<section><div class="section-title"><div><span class="eyebrow">YOUR JOURNEY</span><h2>Achievements</h2></div></div><p class="muted">Manually entered and unverified. Scope is reported by the player; entries follow this character's privacy setting and are not proof of completion.</p><div class="details-grid">${cards || notice('No achievements added yet.')}</div>${editable ? `<details class="panel"><summary>Add achievement</summary>${form({}, base)}</details>` : ''}</section>`;
 }
+function showcasesHtml(characterId, entries, editable, session) {
+  return ['crafting', 'collection'].map(kind => {
+    const label = kind === 'crafting' ? 'Crafting' : 'Collections';
+    const item = kind === 'crafting' ? 'crafting entry' : 'collection entry';
+    const base = `/characters/${characterId}/showcases/${kind}`;
+    const form = (entry, action) => `<form method="post" action="${action}" class="form-grid">${csrf(session)}
+      ${field('name', 'Name', entry.name, { required: true })}
+      ${select('scope', 'Reported scope', ['Unknown', 'Account-wide', 'Character-specific'], entry.scope || 'Unknown')}
+      ${field('notes', 'Progress or notes', entry.notes, { textarea: true, max: 1000 })}
+      <button class="button">Save ${item}</button></form>`;
+    const cards = entries.filter(entry => entry.kind === kind).map(entry => `<article class="panel"><h3>${esc(entry.name)}</h3><p>${esc(entry.scope)} · Updated ${stamp(entry.updated)}</p>${entry.notes ? `<p class="preserve">${esc(entry.notes)}</p>` : ''}${editable ? `<details><summary>Edit ${item}</summary>${form(entry, `${base}/${entry.id}/edit`)}</details><form method="post" action="${base}/${entry.id}/delete">${csrf(session)}<button class="text-button">Remove ${item}</button></form>` : ''}</article>`).join('');
+    return `<section><div class="section-title"><div><span class="eyebrow">YOUR JOURNEY</span><h2>${label}</h2></div></div><p class="muted">Manually entered and unverified. Reported scope may be account-wide; entries follow this character's privacy setting and are not proof of ownership or progress.</p><div class="details-grid">${cards || notice(`No ${item} added yet.`)}</div>${editable ? `<details class="panel"><summary>Add ${item}</summary>${form({}, base)}</details>` : ''}</section>`;
+  }).join('');
+}
 function guildHouse(g) {
   if (!g.house_name && !g.house_visit) return '';
   return `<section><h3>Guild house</h3>${g.house_name ? `<p>${esc(g.house_name)}</p>` : ''}${g.house_visit ? `<p class="preserve">${esc(g.house_visit)}</p>` : ''}<p class="muted">Visit details are provided by the guild owner and are not verified.</p></section>`;
@@ -591,7 +612,7 @@ function createApp(db, config = {}) {
         return send(res, 200, `${pageTitle('TAMRIEL GUILDS', 'My applications.', 'Apply to a public guild and check your application status.')}<div class="details-grid">${cards || notice('No applications yet.')}</div><h2>Apply to a guild</h2>${form}`, session);
       }
       if (req.method === 'GET' && p === '/account/delete' && session) {
-        return send(res, 200, `${pageTitle('ACCOUNT', 'Delete your account?', 'This cannot be undone.')}<div class="panel"><p>This permanently deletes your account, sessions, characters, builds, equipment, achievements, guild listings, groups, events, registrations and applications. Applications and registrations submitted to your guilds, groups and events will also be deleted. Messages you sent or received will be deleted, including from other users' inboxes; reports involving your account will also be deleted.</p><form method="post" action="/account/delete" class="form-grid">${csrf(session)}${field('confirmation', 'Type DELETE to confirm', '', { required: true })}<div class="actions"><button class="button">Permanently delete account</button><a class="button secondary" href="/dashboard">Cancel</a></div></form></div>`, session);
+        return send(res, 200, `${pageTitle('ACCOUNT', 'Delete your account?', 'This cannot be undone.')}<div class="panel"><p>This permanently deletes your account, sessions, characters, builds, equipment, achievements, crafting and collection showcases, guild listings, groups, events, registrations and applications. Applications and registrations submitted to your guilds, groups and events will also be deleted. Messages you sent or received will be deleted, including from other users' inboxes; reports involving your account will also be deleted.</p><form method="post" action="/account/delete" class="form-grid">${csrf(session)}${field('confirmation', 'Type DELETE to confirm', '', { required: true })}<div class="actions"><button class="button">Permanently delete account</button><a class="button secondary" href="/dashboard">Cancel</a></div></form></div>`, session);
       }
       if (req.method === 'GET' && p === '/account' && session) return send(res, 200, `${pageTitle('ACCOUNT', 'Account settings.', 'Choose what you share on your character profiles.')}<form class="panel form-grid" method="post" action="/account">${csrf(session)}${field('discord', 'Public Discord name (optional)', session.discord)}<p class="muted full">Displayed on all your public character profiles. Leave blank to hide it. Private profiles remain private.</p><button class="button">Save settings</button></form><p><a href="/account/recovery">Manage recovery code</a></p>`, session);
       if (req.method === 'GET' && p === '/recruitment' && session) {
@@ -768,7 +789,8 @@ function createApp(db, config = {}) {
             c.health || c.magicka || c.stamina ? `Attributes ${c.health}/${c.magicka}/${c.stamina}` : null
           ].filter(Boolean).join(' · ');
           const achievements = db.prepare('SELECT * FROM achievements WHERE character_id = ? ORDER BY updated DESC, id').all(c.id);
-          return send(res, 200, `<a class="back" href="/characters">← All characters</a>${pageTitle(`${c.platform} / ${c.region} · ${c.is_public ? 'PUBLIC' : 'PRIVATE'}`, c.name, `${c.account_name} · ${c.race} · ${c.class} · ${c.alliance}`)}<div class="meta">${esc(characterMeta)} · Self-reported · Updated ${stamp(c.updated)}${c.discord ? ` · Discord: ${esc(c.discord)}` : ''}</div>${isOwner ? `<div class="actions"><a class="button secondary" href="${base}/edit">Edit profile</a><a class="button" href="${base}/builds/new">Create build</a><a class="button secondary" href="${base}/delete">Delete character</a></div>` : `<div class="actions">${session ? `<a class="button secondary" href="/compare?character=${c.id}">Compare with my character</a>` : '<a class="button secondary" href="/login">Sign in to compare</a>'}<a class="button secondary" href="/messages/compose?character=${c.id}">Send player a message</a></div>`}${equipmentHtml(equipment(c, null), isOwner, base, session)}${achievementsHtml(c.id, achievements, isOwner, session)}<section><div class="section-title"><div><span class="eyebrow">WAYS TO PLAY</span><h2>Builds</h2></div></div><div class="profile-list">${builds.map(b => `<a class="profile-card" href="${base}/builds/${b.id}"><span class="avatar">✦</span><div><h3>${esc(b.name)}</h3><p>${esc(b.category || 'Build')} · Updated ${stamp(b.updated)}</p></div><b>↗</b></a>`).join('') || notice('No builds added yet.')}</div></section>`, session);
+          const showcases = db.prepare('SELECT * FROM character_showcases WHERE character_id = ? ORDER BY updated DESC, id').all(c.id);
+          return send(res, 200, `<a class="back" href="/characters">← All characters</a>${pageTitle(`${c.platform} / ${c.region} · ${c.is_public ? 'PUBLIC' : 'PRIVATE'}`, c.name, `${c.account_name} · ${c.race} · ${c.class} · ${c.alliance}`)}<div class="meta">${esc(characterMeta)} · Self-reported · Updated ${stamp(c.updated)}${c.discord ? ` · Discord: ${esc(c.discord)}` : ''}</div>${isOwner ? `<div class="actions"><a class="button secondary" href="${base}/edit">Edit profile</a><a class="button" href="${base}/builds/new">Create build</a><a class="button secondary" href="${base}/delete">Delete character</a></div>` : `<div class="actions">${session ? `<a class="button secondary" href="/compare?character=${c.id}">Compare with my character</a>` : '<a class="button secondary" href="/login">Sign in to compare</a>'}<a class="button secondary" href="/messages/compose?character=${c.id}">Send player a message</a></div>`}${equipmentHtml(equipment(c, null), isOwner, base, session)}${achievementsHtml(c.id, achievements, isOwner, session)}${showcasesHtml(c.id, showcases, isOwner, session)}<section><div class="section-title"><div><span class="eyebrow">WAYS TO PLAY</span><h2>Builds</h2></div></div><div class="profile-list">${builds.map(b => `<a class="profile-card" href="${base}/builds/${b.id}"><span class="avatar">✦</span><div><h3>${esc(b.name)}</h3><p>${esc(b.category || 'Build')} · Updated ${stamp(b.updated)}</p></div><b>↗</b></a>`).join('') || notice('No builds added yet.')}</div></section>`, session);
         }
         if (req.method === 'GET' && tail === 'edit' && isOwner) return send(res, 200, `${pageTitle('YOUR ARMORY', 'Edit character.', 'Changes are saved to this self-reported profile.')}${characterForm(c, session, base + '/edit')}`, session);
         if (req.method === 'GET' && tail === 'builds/new' && isOwner) return send(res, 200, `${pageTitle('YOUR ARMORY', 'Create a build.', 'Builds follow their character’s privacy setting.')}${buildForm({}, session, base + '/builds/new')}`, session);
@@ -1099,6 +1121,18 @@ function createApp(db, config = {}) {
               const values = [requireText(data, 'name'), choice(data, 'scope', ['Unknown', 'Account-wide', 'Character-specific']), optionalText(data, 'notes', 1000), new Date().toISOString()];
               if (achievementId) db.prepare('UPDATE achievements SET name = ?, scope = ?, notes = ?, updated = ? WHERE id = ? AND character_id = ?').run(...values, achievementId, c.id);
               else db.prepare('INSERT INTO achievements (name, scope, notes, updated, id, character_id) VALUES (?, ?, ?, ?, ?, ?)').run(...values, crypto.randomUUID(), c.id);
+            }
+            return redirect(res, base);
+          }
+          const showcaseAction = tail.match(/^showcases\/(crafting|collection)(?:\/([a-f0-9-]+)\/(edit|delete))?$/);
+          if (showcaseAction) {
+            const [, kind, entryId, action] = showcaseAction;
+            if (entryId && !db.prepare('SELECT id FROM character_showcases WHERE id = ? AND character_id = ? AND kind = ?').get(entryId, c.id, kind)) return send(res, 404, notice('Entry not found.'), session);
+            if (action === 'delete') db.prepare('DELETE FROM character_showcases WHERE id = ? AND character_id = ? AND kind = ?').run(entryId, c.id, kind);
+            else {
+              const values = [requireText(data, 'name'), choice(data, 'scope', ['Unknown', 'Account-wide', 'Character-specific']), optionalText(data, 'notes', 1000), new Date().toISOString()];
+              if (entryId) db.prepare('UPDATE character_showcases SET name = ?, scope = ?, notes = ?, updated = ? WHERE id = ? AND character_id = ? AND kind = ?').run(...values, entryId, c.id, kind);
+              else db.prepare('INSERT INTO character_showcases (name, scope, notes, updated, id, character_id, kind) VALUES (?, ?, ?, ?, ?, ?, ?)').run(...values, crypto.randomUUID(), c.id, kind);
             }
             return redirect(res, base);
           }

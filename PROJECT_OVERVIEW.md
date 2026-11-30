@@ -73,9 +73,9 @@ patch notes before balancing, set, skill or update-sensitive data is published.
   role selection and capacity waitlists exist).
 - Guild rankings and leaderboards.
 - Guild management roles and officer permissions.
-- Advanced character/build comparison and achievement/collection catalogs.
-  Basic side-by-side character comparison and an unverified manual achievement
-  showcase are available.
+- Advanced character/build comparison and achievement/crafting/collection catalogs.
+  Basic side-by-side character comparison and unverified manual achievement,
+  crafting and collection showcases are available.
 - Discussion boards, push notifications, follows and bookmarks (a basic
   private inbox and page-load unread count exist).
 - Image uploads, moderation enforcement and email recovery (single-use

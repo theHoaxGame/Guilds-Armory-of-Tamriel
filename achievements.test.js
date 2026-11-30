@@ -29,6 +29,11 @@ async function exerciseAchievements(request, region) {
   const character = { csrf: token, name: 'Test character', account_name: '@owner', platform: 'PC/Mac', region, alliance: 'Aldmeri Dominion', class: 'Arcanist', race: 'Khajiit' };
   const profile = (await post('/characters/new', character, owner.cookie)).location;
   assert.ok(profile);
+  assert.equal((await post(`${profile}/showcases/crafting`, { csrf: token, name: '<Alchemy>', scope: 'Character-specific', notes: '<learned>' }, owner.cookie)).status, 303);
+  assert.equal((await post(`${profile}/showcases/collection`, { csrf: token, name: 'Collected mount', scope: 'Account-wide', notes: 'Self-reported' }, owner.cookie)).status, 303);
+  assert.equal((await post(`${profile}/showcases/crafting`, { csrf: otherToken, name: 'Stolen', scope: 'Unknown' }, other.cookie)).status, 404);
+  assert.equal((await post(`${profile}/showcases/crafting`, { csrf: token, name: 'Invalid', scope: 'Verified' }, owner.cookie)).status, 400);
+  assert.equal((await post(`${profile}/showcases/collection`, { csrf: token, name: 'Too long', scope: 'Unknown', notes: 'x'.repeat(1001) }, owner.cookie)).status, 400);
   assert.equal((await post(`${profile}/achievements`, { csrf: token, name: '<My achievement>', scope: 'Account-wide', notes: '<script>not executable</script>' }, owner.cookie)).status, 303);
   assert.equal((await get(profile)).status, 404);
   assert.equal((await get(profile, other.cookie)).status, 404);
@@ -36,6 +41,14 @@ async function exerciseAchievements(request, region) {
   assert.match(ownPage.text, /&lt;My achievement&gt;/);
   assert.match(ownPage.text, /&lt;script&gt;not executable&lt;\/script&gt;/);
   assert.match(ownPage.text, /Manually entered and unverified/);
+  assert.match(ownPage.text, /&lt;Alchemy&gt;/);
+  assert.match(ownPage.text, /&lt;learned&gt;/);
+  assert.match(ownPage.text, /Collected mount/);
+  const craftingPath = ownPage.text.match(/action="([^"]+\/showcases\/crafting\/[a-f0-9-]+)\/edit"/)[1];
+  const collectionPath = ownPage.text.match(/action="([^"]+\/showcases\/collection\/[a-f0-9-]+)\/edit"/)[1];
+  assert.equal((await post(`${craftingPath}/edit`, { csrf: otherToken, name: 'Stolen', scope: 'Unknown' }, other.cookie)).status, 404);
+  assert.equal((await post(`${craftingPath.replace('/crafting/', '/collection/')}/delete`, { csrf: token }, owner.cookie)).status, 404);
+  assert.equal((await post(`${craftingPath}/edit`, { csrf: token, name: 'Updated crafting', scope: 'Unknown', notes: '' }, owner.cookie)).status, 303);
   const achievementPath = ownPage.text.match(/action="([^"]+\/achievements\/[a-f0-9-]+)\/edit"/)[1];
   assert.equal((await post(`${achievementPath}/edit`, { csrf: otherToken, name: 'Stolen', scope: 'Unknown' }, other.cookie)).status, 404);
   assert.equal((await post(`${achievementPath}/delete`, { csrf: 'wrong' }, owner.cookie)).status, 403);
@@ -47,6 +60,11 @@ async function exerciseAchievements(request, region) {
   assert.match(publicPage.text, /Revised/);
   assert.match(publicPage.text, /Character-specific/);
   assert.match(publicPage.text, /Discord: &lt;discord-name&gt;/);
+  assert.match(publicPage.text, /Updated crafting/);
+  assert.match(publicPage.text, /Collected mount/);
+  assert.doesNotMatch(publicPage.text, /Edit crafting entry/);
+  assert.equal((await post(`${collectionPath}/delete`, { csrf: token }, owner.cookie)).status, 303);
+  assert.doesNotMatch((await get(profile)).text, /Collected mount/);
   assert.doesNotMatch(publicPage.text, /Edit achievement/);
   assert.equal((await post('/account', { csrf: token, discord: '' }, owner.cookie)).status, 303);
   assert.doesNotMatch((await get(profile)).text, /discord-name/);
@@ -365,6 +383,7 @@ test('Pages Worker achievement and recruitment workflows enforce privacy and own
   db.exec(fs.readFileSync(path.join(__dirname, 'migrations', '0010_staff_permissions.sql'), 'utf8'));
   db.exec(fs.readFileSync(path.join(__dirname, 'migrations', '0011_content_reports.sql'), 'utf8'));
   db.exec(fs.readFileSync(path.join(__dirname, 'migrations', '0012_guild_houses.sql'), 'utf8'));
+  db.exec(fs.readFileSync(path.join(__dirname, 'migrations', '0013_character_showcases.sql'), 'utf8'));
   t.after(() => db.close());
   const env = {
     DB: {

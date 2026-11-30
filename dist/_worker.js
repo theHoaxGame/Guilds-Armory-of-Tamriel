@@ -216,6 +216,20 @@ function achievementsHtml(characterId, achievements, editable, session) {
   const cards = achievements.map(a => `<article class="panel"><h3>${esc(a.name)}</h3><p>${esc(a.scope)} · Updated ${stamp(a.updated)} UTC</p>${a.notes ? `<p class="preserve">${esc(a.notes)}</p>` : ''}${editable ? `<details><summary>Edit achievement</summary>${form(a, `${base}/${a.id}/edit`)}</details><form method="post" action="${base}/${a.id}/delete">${csrf(session)}<button class="text-button">Remove achievement</button></form>` : ''}</article>`).join('');
   return `<section><div class="section-title"><div><span class="eyebrow">YOUR JOURNEY</span><h2>Achievements</h2></div></div><p class="muted">Manually entered and unverified. Scope is reported by the player; entries follow this character's privacy setting and are not proof of completion.</p><div class="details-grid">${cards || notice('No achievements added yet.')}</div>${editable ? `<details class="panel"><summary>Add achievement</summary>${form({}, base)}</details>` : ''}</section>`;
 }
+function showcasesHtml(characterId, entries, editable, session) {
+  return ['crafting', 'collection'].map(kind => {
+    const label = kind === 'crafting' ? 'Crafting' : 'Collections';
+    const item = kind === 'crafting' ? 'crafting entry' : 'collection entry';
+    const base = `/characters/${characterId}/showcases/${kind}`;
+    const form = (entry, action) => `<form method="post" action="${action}" class="form-grid">${csrf(session)}
+      ${field('name', 'Name', entry.name, { required: true })}
+      ${select('scope', 'Reported scope', ['Unknown', 'Account-wide', 'Character-specific'], entry.scope || 'Unknown')}
+      ${field('notes', 'Progress or notes', entry.notes, { textarea: true, max: 1000 })}
+      <button class="button">Save ${item}</button></form>`;
+    const cards = entries.filter(entry => entry.kind === kind).map(entry => `<article class="panel"><h3>${esc(entry.name)}</h3><p>${esc(entry.scope)} · Updated ${stamp(entry.updated)} UTC</p>${entry.notes ? `<p class="preserve">${esc(entry.notes)}</p>` : ''}${editable ? `<details><summary>Edit ${item}</summary>${form(entry, `${base}/${entry.id}/edit`)}</details><form method="post" action="${base}/${entry.id}/delete">${csrf(session)}<button class="text-button">Remove ${item}</button></form>` : ''}</article>`).join('');
+    return `<section><div class="section-title"><div><span class="eyebrow">YOUR JOURNEY</span><h2>${label}</h2></div></div><p class="muted">Manually entered and unverified. Reported scope may be account-wide; entries follow this character's privacy setting and are not proof of ownership or progress.</p><div class="details-grid">${cards || notice(`No ${item} added yet.`)}</div>${editable ? `<details class="panel"><summary>Add ${item}</summary>${form({}, base)}</details>` : ''}</section>`;
+  }).join('');
+}
 function guildHouse(g) {
   if (!g.house_name && !g.house_visit) return '';
   return `<section><h3>Guild house</h3>${g.house_name ? `<p>${esc(g.house_name)}</p>` : ''}${g.house_visit ? `<p class="preserve">${esc(g.house_visit)}</p>` : ''}<p class="muted">Visit details are provided by the guild owner and are not verified.</p></section>`;
@@ -364,7 +378,7 @@ export default {
         return response('My applications', `${pageTitle('TAMRIEL GUILDS', 'My applications.', 'Apply to a public guild and check your application status.')}<div class="details-grid">${cards || notice('No applications yet.')}</div><h2>Apply to a guild</h2>${form}`, session);
       }
       if (method === 'GET' && path === '/account/delete' && session) {
-        return response('Delete account', `${pageTitle('ACCOUNT', 'Delete your account?', 'This cannot be undone.')}<div class="panel"><p>This permanently deletes your account, sessions, characters, builds, equipment, achievements, guild listings, groups, events, registrations and applications. Applications and registrations submitted to your guilds, groups and events will also be deleted. Messages you sent or received will be deleted, including from other users' inboxes; reports involving your account will also be deleted.</p><form method="post" action="/account/delete" class="form-grid">${csrf(session)}${field('confirmation', 'Type DELETE to confirm', '', { required: true })}<div class="actions"><button class="button">Permanently delete account</button><a class="button secondary" href="/dashboard">Cancel</a></div></form></div>`, session);
+        return response('Delete account', `${pageTitle('ACCOUNT', 'Delete your account?', 'This cannot be undone.')}<div class="panel"><p>This permanently deletes your account, sessions, characters, builds, equipment, achievements, crafting and collection showcases, guild listings, groups, events, registrations and applications. Applications and registrations submitted to your guilds, groups and events will also be deleted. Messages you sent or received will be deleted, including from other users' inboxes; reports involving your account will also be deleted.</p><form method="post" action="/account/delete" class="form-grid">${csrf(session)}${field('confirmation', 'Type DELETE to confirm', '', { required: true })}<div class="actions"><button class="button">Permanently delete account</button><a class="button secondary" href="/dashboard">Cancel</a></div></form></div>`, session);
       }
       if (method === 'GET' && path === '/account' && session) return response('Account settings', `${pageTitle('ACCOUNT', 'Account settings.', 'Choose what you share on your character profiles.')}<form class="panel form-grid" method="post" action="/account">${csrf(session)}${field('discord', 'Public Discord name (optional)', session.discord)}<p class="muted full">Displayed on all your public character profiles. Leave blank to hide it. Private profiles remain private.</p><button class="button">Save settings</button></form><p><a href="/account/recovery">Manage recovery code</a></p>`, session);
       if (method === 'GET' && path === '/recruitment' && session) {
@@ -488,7 +502,8 @@ export default {
           const owner = session && c.owner_id === session.id;
           const equipment = await env.DB.prepare('SELECT * FROM equipment WHERE character_id = ? AND build_id IS NULL').bind(c.id).all();
           const achievements = await env.DB.prepare('SELECT * FROM achievements WHERE character_id = ? ORDER BY updated DESC, id').bind(c.id).all();
-          return response(c.name, `<a class="back" href="/characters">← All characters</a>${pageTitle(`${c.platform} / ${c.region} · ${c.is_public ? 'PUBLIC' : 'PRIVATE'}`, c.name, `${c.account_name} · ${c.race} · ${c.class} · ${c.alliance}`)}<div class="meta">${esc(c.title)} · Level ${c.level} · ${c.champion_points} CP · Mundus: ${esc(c.mundus)} · Self-reported${c.discord ? ` · Discord: ${esc(c.discord)}` : ''}</div>${owner ? `<div class="actions"><a class="button secondary" href="/characters/${c.id}/edit">Edit profile</a><a class="button" href="/characters/${c.id}/builds/new">Create build</a></div>` : `<div class="actions">${session ? `<a class="button secondary" href="/compare?character=${c.id}">Compare with my character</a>` : '<a class="button secondary" href="/login">Sign in to compare</a>'}<a class="button secondary" href="/messages/compose?character=${c.id}">Send player a message</a></div>`}${equipmentHtml(c, null, equipment.results, owner, session)}${achievementsHtml(c.id, achievements.results, owner, session)}<section><div class="section-title"><div><span class="eyebrow">WAYS TO PLAY</span><h2>Builds</h2></div></div><div class="profile-list">${buildCards || notice('No builds added yet.')}</div></section>`, session);
+          const showcases = await env.DB.prepare('SELECT * FROM character_showcases WHERE character_id = ? ORDER BY updated DESC, id').bind(c.id).all();
+          return response(c.name, `<a class="back" href="/characters">← All characters</a>${pageTitle(`${c.platform} / ${c.region} · ${c.is_public ? 'PUBLIC' : 'PRIVATE'}`, c.name, `${c.account_name} · ${c.race} · ${c.class} · ${c.alliance}`)}<div class="meta">${esc(c.title)} · Level ${c.level} · ${c.champion_points} CP · Mundus: ${esc(c.mundus)} · Self-reported${c.discord ? ` · Discord: ${esc(c.discord)}` : ''}</div>${owner ? `<div class="actions"><a class="button secondary" href="/characters/${c.id}/edit">Edit profile</a><a class="button" href="/characters/${c.id}/builds/new">Create build</a></div>` : `<div class="actions">${session ? `<a class="button secondary" href="/compare?character=${c.id}">Compare with my character</a>` : '<a class="button secondary" href="/login">Sign in to compare</a>'}<a class="button secondary" href="/messages/compose?character=${c.id}">Send player a message</a></div>`}${equipmentHtml(c, null, equipment.results, owner, session)}${achievementsHtml(c.id, achievements.results, owner, session)}${showcasesHtml(c.id, showcases.results, owner, session)}<section><div class="section-title"><div><span class="eyebrow">WAYS TO PLAY</span><h2>Builds</h2></div></div><div class="profile-list">${buildCards || notice('No builds added yet.')}</div></section>`, session);
         }
         if (method === 'GET' && tail === 'edit' && session && c.owner_id === session.id) return response('Edit character', `${pageTitle('TAMRIEL ARMORY', 'Edit character.', c.name)}${await characterForm(env, c, session, `/characters/${c.id}/edit`)}`, session);
         if (method === 'GET' && tail === 'builds/new' && session && c.owner_id === session.id) return response('Create build', `${pageTitle('TAMRIEL ARMORY', 'Create build.', c.name)}${buildForm({}, session, `/characters/${c.id}/builds/new`)}`, session);
@@ -832,6 +847,20 @@ export default {
             const values = [required(params, 'name'), choice(params, 'scope', ['Unknown', 'Account-wide', 'Character-specific']), optional(params, 'notes', 1000), new Date().toISOString()];
             if (achievementId) await env.DB.prepare('UPDATE achievements SET name = ?, scope = ?, notes = ?, updated = ? WHERE id = ? AND character_id = ?').bind(...values, achievementId, c.id).run();
             else await env.DB.prepare('INSERT INTO achievements (name, scope, notes, updated, id, character_id) VALUES (?, ?, ?, ?, ?, ?)').bind(...values, crypto.randomUUID(), c.id).run();
+          }
+          return redirect(`/characters/${c.id}`);
+        }
+        const showcaseAction = path.match(/^\/characters\/([a-f0-9-]+)\/showcases\/(crafting|collection)(?:\/([a-f0-9-]+)\/(edit|delete))?$/);
+        if (showcaseAction) {
+          const [, characterId, kind, entryId, action] = showcaseAction;
+          const c = await env.DB.prepare('SELECT id, owner_id FROM characters WHERE id = ?').bind(characterId).first();
+          if (!c || c.owner_id !== session.id) return errorResponse(404, 'Character not found.', session);
+          if (entryId && !await env.DB.prepare('SELECT id FROM character_showcases WHERE id = ? AND character_id = ? AND kind = ?').bind(entryId, c.id, kind).first()) return errorResponse(404, 'Entry not found.', session);
+          if (action === 'delete') await env.DB.prepare('DELETE FROM character_showcases WHERE id = ? AND character_id = ? AND kind = ?').bind(entryId, c.id, kind).run();
+          else {
+            const values = [required(params, 'name'), choice(params, 'scope', ['Unknown', 'Account-wide', 'Character-specific']), optional(params, 'notes', 1000), new Date().toISOString()];
+            if (entryId) await env.DB.prepare('UPDATE character_showcases SET name = ?, scope = ?, notes = ?, updated = ? WHERE id = ? AND character_id = ? AND kind = ?').bind(...values, entryId, c.id, kind).run();
+            else await env.DB.prepare('INSERT INTO character_showcases (name, scope, notes, updated, id, character_id, kind) VALUES (?, ?, ?, ?, ?, ?, ?)').bind(...values, crypto.randomUUID(), c.id, kind).run();
           }
           return redirect(`/characters/${c.id}`);
         }

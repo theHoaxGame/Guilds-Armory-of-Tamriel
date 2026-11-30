@@ -59,8 +59,11 @@ the site does not validate it. Entries follow the character's public/private
 setting, and the displayed update time is the website entry time, not an
 in-game completion time. There is no achievement catalog or importer.
 
-Guild advertisements, a standalone Discord directory,
-crafting, collections, advanced comparison and leaderboards remain incomplete.
+Guild advertisements, a standalone Discord directory, advanced comparison and
+leaderboards remain incomplete. Owners can also add manual crafting and
+collection showcase entries with reported scope and notes. Entries are
+unverified, follow the character's privacy setting, and have no game catalog or
+automatic synchronization. Update times reflect website edits.
 From another player's public character profile, a signed-in user can compare it
 with one of their own characters, including a private one. The basic comparison
 shows snapshots and per-bar set counts; it does not calculate effective stats.
